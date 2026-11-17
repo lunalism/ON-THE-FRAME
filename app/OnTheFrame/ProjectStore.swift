@@ -73,6 +73,9 @@ final class ProjectStore {
         didSet {
             if selection != oldValue { spectrumSelectionRevision &+= 1 }
             if selection == nil || selection == linkCandidate { linkCandidate = nil }
+            #if DEBUG
+            SpectrumSelectionDiagnostics.selectionChanged(store: self, old: oldValue, new: selection)
+            #endif
         }
     }
     /// ⌘-클릭으로 더한 둘째 클립(연결 후보, 다른 레인). 편집 동작은 주 선택의 묶음에만 적용된다.
@@ -344,6 +347,9 @@ final class ProjectStore {
             }
         }
         refreshFocus()
+        #if DEBUG
+        SpectrumSelectionDiagnostics.installIfRequested(store: self, window: w)
+        #endif
     }
     func refreshFocus() {
         let f = KeyRouting.editorAcceptsShortcuts(self)
@@ -813,6 +819,9 @@ final class ProjectStore {
 
     /// 클릭 선택. extend(⌘-클릭)이면 다른 레인의 클립을 연결 후보로 더하거나 뺀다.
     func select(_ id: UUID?, extend: Bool = false) {
+        #if DEBUG
+        SpectrumSelectionDiagnostics.selectionRequested(store: self, id: id)
+        #endif
         if inlineEdit != nil, id != inlineEdit?.existingID { commitInlineEditIfAny() }   // 다른 것을 고르면 글 편집 확정(§44)
         if let c = colorSession, c.id != id { finishColorSession() }                    // 색 조정 세션도(D-039)
         // 자막은 연결이 없어 ⌘-클릭도 보통 선택이다(2026-10-22)

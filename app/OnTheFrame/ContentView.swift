@@ -264,6 +264,8 @@ struct PreviewPane: View {
                 PreviewOverlay(store: store, state: PreviewOverlay.state(store))
                 // 자막 만들기·고르기·옮기기·글 편집(§44): 텍스트 도구·자막 위·편집 중에만 누름을 받고, 그 밖은 아래로 넘긴다
                 SubtitlePreview(store: store, state: SubtitlePreview.state(store))
+                // Spectrum selection/guides are UI-only; the native overlay arbitrates subtitle priority.
+                SpectrumPreviewOverlay(store: store, state: SpectrumPreviewOverlay.state(store))
                 // 찾을 수 없는 원본을 쓰는 구간: 의도한 빈틈과 구별해 알린다(A-013)
                 if let name = store.missingNameAtPlayhead {
                     VStack(spacing: 6) {

@@ -2,6 +2,10 @@
 
 ## 현행 기능과 검증 경계
 
+**2026-11-17 · SPECTRUM-V11-DEFER-02 최신 상태:** 소유자는 SPECTRUM-UX-02 Preview 직접 조작을 **planned v1.1에 유보**했다. Preview 물리 Spectrum 선택은 소유자 재현 **FAIL**, Start/End 가이드 수락은 **미완료**다. 불완전 WIP로 로컬 보존하며 기능 완료·수락이나 main/Spectrum FX 통합 승인이 아니다. v1.1 출시일은 정하지 않았다. [최신 소유자 결정](DECISIONS.md#2026-11-17-spectrum-v11-defer-02-ux-02-유보와-로컬-wip-보존)과 [02B 당시 구현·자동 검사 기록](#2026-11-17-spectrum-ux-02b-preview-선택과-읽기-전용-가이드)을 구분한다. 아래 DOC-ALIGN-01의 Git 참조는 당시 snapshot이다.
+
+**FIX-02 조사 결과:** [수명주기 진단](#2026-11-17-spectrum-ux-02b-fix-02-수명주기-진단-상태)은 계측만 추가했으며 정확한 원인 전이는 미확정이고 제품 동작은 교정되지 않았다. 후속 SwiftUI scene driver는 **exit 1**이었다. 격리 자동 검사·합성 입력·선택/가이드 callback은 owner 물리 수락이나 전체 PASS를 뜻하지 않는다. 이 조사 결과를 해결로 바꾸지 않고 위 v1.1 유보 결정과 함께 보존한다.
+
 **2026-11-17 · DOC-ALIGN-01 문서 정렬.** 소유자가 확정한 방향은 macOS **Composition-first Music Visual Editor**다. 음악 중심의 이미지·영상·오디오 구성, 자막·오디오 반응형 Spectrum, Preview·최종 영상 내보내기를 우선한다. 현재 완전한 Composition 시스템이나 After Effects 전체 기능이 구현됐다는 뜻은 아니다. 고급 전환은 **유보**한다([방향·문서 권위 amendment](DECISIONS.md#2026-11-17-doc-align-01-현행-방향과-문서-정렬)).
 
 | Git 구분 | 확인한 기준 |
@@ -28,6 +32,7 @@
 | 자막 | 글·모양·효과·Preview·자막 포함 일반 Export 구현. 전체 Preview/Export parity 수락과 별개 |
 | Spectrum 생성·소스 | 생성은 Debug 전용. 기존 항목의 소스 선택·계보·이동·트림·편집은 별도 경로. sourceKey·시간/소스 매핑과 겹침/누락 판정 유지 |
 | Spectrum 숫자 | 7개 필드 정수 UI·숫자 자체 mouse scrub·live Preview·한 gesture Undo·취소 구현. untouched legacy milli를 몰래 정수화하지 않음. 기존 slider·ColorPicker 유지 |
+| Spectrum Preview 직접 조작 | **planned v1.1 유보 / 미완료·미수락 WIP**. owner 물리 선택 FAIL·Start/End 가이드 수락 미완료. body translation·독립 Start/End dragging·그 Preview gesture Undo/Redo는 미구현. lifecycle 조사 미확정·제품 수정 없음. 불완전 코드는 main/FX 개발 기준선에 통합 금지. 기존89/89 등은 한정된 과거 자동 검사 |
 | Digital / Analog | Digital 양수 막대와 Analog 유지. 유효하게 완료된 정확한0높이 Digital은 기존 중심·밴드 수·두께·색·알파의 독립 점. missing/pending/stale·비활성 구간을 가짜 무음으로 바꾸지 않음 |
 | Seek·이미지 playback | temporary timing nil에서 eligible Spectrum 작업 보존, exact PTS/token/source/generation/revision/epoch 검증 유지. 이미지 재구성 중 Play는 session/generation/item/readiness/seek 확인 뒤1회 소비, Pause·무효화로 취소 |
 | 저장·열기 | 앱 persistence·image-aware codec·raw ProjectFile의 범위를 구분. [현행 형식 표](PRODUCT.md#현행-프로젝트-형식과-기능-경계)를 따르며 일괄 Format10 저장/모든 decoder의1–10 호환으로 설명하지 않음 |
@@ -37,7 +42,26 @@
 
 **OPEN:** Native Inspector7 FAIL/4 SKIP, 내부 Undo/Redo Seek 설치 지연53.6→116.2ms median 조사(화면FPS 아님), 장시간 성능·다른 하드웨어·full Preview/Export parity 미검증, 공개 Spectrum Export 비활성. A-010 등 기존 독립 문제는 §S.6에서 그대로 추적한다. 과거01C의 .DS_Store 차이와 PARTIAL은 당시 보존 검사 기록이며 현재 체크포인트가 미게시라는 뜻이 아니다.
 
-후속 **미구현 계획 순서**는 SPECTRUM-UX-02 → SPECTRUM-FX-01 → SPECTRUM-FX-02 → SPECTRUM-SHADOW-01이다. UX-02의 별도 선택 가이드/핸들 제안과 각 FX의 상세 의미·파라미터·단계별 구현 승인은 구분한다. 이 순서만으로 새 효과나 모델 필드를 확정하지 않는다. 빌드·시험 전에는 [승인 절차와 자원 안전](../app/README.md#현재-실행-승인과-자원-안전)을 먼저 확인한다.
+**현재 분리 계획:** UX-02는 planned v1.1에 유보하고 불완전 구현·DEBUG 진단·검사 소스·문서 이력은 현재 브랜치의 로컬 WIP로 보존한다. 다음 Spectrum FX 개발 기준선에는 이 코드를 포함하지 않고 검증한 최신 main에서 별도로 분리한다. DOC-ALIGN-01 당시 UX-02 → FX-01 → FX-02 → SHADOW-01 순서는 역사로 보존하며 최신 방향은 위 소유자 유보 결정을 따른다. FX 세부 의미·착수 및 새 브랜치 생성은 별도 승인 대상이고 이번 작업에서는 실행하지 않는다. 빌드·시험 전에는 [승인 절차와 자원 안전](../app/README.md#현재-실행-승인과-자원-안전)을 먼저 확인한다.
+
+아래 02B·FIX-02 절의 PENDING·부분 구현·자동 수치는 당시 이력이다. 물리 선택 FAIL, 가이드 수락 미완료, body/endpoint dragging·Preview 직접 조작 gesture Undo/Redo 미구현 및 v1.1 일정 미정이라는 최신 판정을 대체하지 않는다. 기존 Inspector scrubbing·Undo/Redo의 수락은 별도로 유지한다.
+
+### 2026-11-17 SPECTRUM-UX-02B Preview 선택과 읽기 전용 가이드
+
+- **구현 소스/범위:** `feature/spectrum-preview-controls` @ `90ce4db48ea07e216afe709a5f920628f005eb2a`에서 ContentView의 UI overlay 연결과 새 SpectrumPreviewOverlay·SpectrumPreviewControlsSelfTest, 관련 문서3개만 변경했다. Store/KeyRouting/OnTheFrameApp·엔진 변경은 없다. Final Debug 빌드·집중 자동 검사·아래 관련 회귀를 확인했고 **소유자 수동 수락은 PENDING**이다. commit/push/merge하지 않는다.
+- **선택·가이드:** V에서 현재 프로젝트·현재 활성 `[start, end)`만 선택하며 FFT/crop과 독립적인 8pt baseline capsule을 쓴다. S/E 표시는 9pt, handle hit 반경은 6pt이며 가까운 쪽·정확한 동률 Start 우선이다. active inline editor → 선택된 Spectrum handle → 기존 subtitle hit → Spectrum baseline → 기존 video overlay 순서다. C/T는 기존 동작으로 통과시킨다.
+- **변환·불변 조건:** 기존 PreviewMapping으로 reference milli → composition → aspect-fit Preview를 연결하고 letterbox 획득·Retina 이중 배율을 막는다. Inspector/선택/playhead/resize·프로젝트/도구/view 수명을 따라 갱신한다. 기하 drag·Live Edit를 시작하지 않으며 클릭으로 geometry·dirty·Undo·오디오 시간·미디어 클립을 바꾸지 않도록 구성했다. legacy milli·Format 10·FFT/source/PTS 검증·공유 renderer와 Export gate는 유지하며 가이드는 UI NSView에만 그린다.
+- **자동 검증 범위:** controls-final **89 PASS/0 FAIL/0 SKIP**, 기존 playback146·scrub138·image intent130·실제 내장 overlay61 각각 PASS/0 FAIL/0 SKIP다. 기존 cached engine SubtitlePreviewEditTests **10/0/0**은 `--skip-build`이며 engine 입력143개 불변을 확인했다. 전체 native SubtitleSelfTest 실행으로 표시하지 않는다. Seek 오디오9/9·이미지9/9 캡처와 authoritative style 비교33+33=**66/66 일치**, rowsTruncated 없음이다. native view 합성 입력과 앱 내부 레이어 검사이며 물리 입력·화면 FPS 수락이 아니다.
+- **실패·정정·빌드:** 첫 제품 빌드는 새 self-test의 MainActor/CGFloat.infinity 형식 오류로 exit65였다. 검사 소스 정정 뒤 Debug 빌드가 성공했고, 첫 focused87 PASS/2 FAIL의 엄격한 CGRect 동등 기대를 관측 최대 오차1.1368683772161603×10⁻¹³pt에 근거해 성분별1×10⁻⁹pt 허용 오차로 정정했다. production geometry는 변경하지 않았다. 변경된 검사 소스를 포함한 별도 Final Debug 빌드가 성공해 제품 빌드 총3회 중2회 성공이며 최초 실패·관측 증거를 보존했다. Final 앱 ad-hoc strict verify·입력 fingerprint95개 일치를 확인했고 첫 성공 signed 앱도 보존했다.
+- **자원·남은 검증:** 단일 frontend 최대 동시성1, 관측 개별1223.984375MiB·aggregate1740.828125MiB·관리 할당16.01956558227539GiB·pressure1, resource stop/중지 빌드 자동 재시도/실행별 잔여 작업 프로세스 없음이다. **Owner 수락 PENDING**, 물리 입력·화면 FPS·장시간/다른 하드웨어/full parity는 미검증이다. native Inspector7 FAIL/4 SKIP은 과거 미해결 상태이며 이번 재실행이 아니다. 내부 Seek 지연 OPEN·공개 Spectrum Export 비활성은 유지한다. 최종 Git/보호 파일 전체 확인은 별도이며 증거는 `app/selftest-work/spectrum-ux02b-20261117-01/`에 분리한다.
+- **후속 02C:** body translation·Start/End drag·정수 좌표 동기화와 gesture Undo/취소는 **미구현/별도 승인 대상**이다. 이번 읽기 전용 가이드를 그 기능의 구현이나 자동 착수 승인으로 해석하지 않는다. [상세 계약](SPECTRUM-DESIGN.md#2026-11-17-spectrum-ux-02b-preview-선택과-읽기-전용-가이드).
+
+### 2026-11-17 SPECTRUM-UX-02B-FIX-02 수명주기 진단 상태
+
+- **BLOCKED / 제품 수정 없음:** DIAG-02는 owner run의 유효 baseline16개가 `currentState=nil`로 거절된 C 경계를 확인했다. 원래 로그는 detached/windowClosed를 구분하지 못한다. FIX-02는 DEBUG-only flag·view/window identity·make/update/dismantle·window/close 전이와 거부 사유를 추가했고, 설치 전128행·전체4096행/2MiB 제한을 유지했다.
+- **이번에 실행한 것:** 별도 진단 Debug 빌드1회 성공·서명/입력96개 검증, actual `OnTheFrameApp.main()` SwiftUI Window 검사 앱 컴파일1회 성공과 실행1회다. 합성 hit→Store 선택/revision→guide eligibility/draw는 기록됐지만 driver의 mouseUp 확인 timeout으로 **exit1 / 전체 PASS 아님**이다. 두 flag는 false, detach/close 전이는 없었고 owner 실패를 재현하지 못했다. 화면 표시나 물리 수락은 확인하지 않았다.
+- **다음 필요한 증거:** 실패 조건의 두 flag와 해당 setter·창 전이 로그가 필요하다. 실제 owner의 LaunchServices 파일 열기·sandbox/relink 이력이 같은 전이를 만드는지는 미확인이다. 가드 제거·hit 확대·무조건 재활성화는 하지 않았다. negative/stale-event 및 기존 회귀 묶음은 신규 실행하지 않았고, 위89/138/130/146/61/10·Seek18·raster66은 기존 실행 기록이다. 신규 DEBUG notification capture의 Swift6 isolation 경고도 남아 있다.
+- **보존·후속 수락:** 기존 소유자 앱의 미저장 프로젝트와 서명 앱·로그를 보존하며 자동 재현 재시도·commit/push/merge는 하지 않았다. 증거는 `app/selftest-work/spectrum-ux02b-fix02-20261117-01/`에 분리한다. 원인 입증 뒤 수정·검증해야 하며, 첫 owner gate는 **V/frame0 물리 baseline 선택 / 정확한 양끝 S/E 가시성** 두 항목뿐이다. 기존 Inspector7 FAIL/4 SKIP·내부 Seek 지연·장시간/다른 하드웨어/full parity 미검증·공개 Spectrum Export 비활성은 유지한다.
 
 ## 이전 실행·수락 기록
 
