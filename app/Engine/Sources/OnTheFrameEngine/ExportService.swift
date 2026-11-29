@@ -194,6 +194,20 @@ public enum ExportService {
         let issues = SpectrumExportIssue.issues(for: error, timeline: timeline)
         return issues.isEmpty ? String(describing: error) : issues.map(\.message).joined(separator: " ")
     }
+    /// SP-EXPORT-E4D-COLOR-S2A-129 (DEBUG only, EXPERIMENTAL): the ordinary plan with its video composition replaced by the S1
+    /// source-normalizing compositor (SourceNormalizedComposition.swift), then the unchanged exportPrepared (subtitle-free session writer,
+    /// verification, promotion). Internal; the public `export` entry and normal dispatch never reach it. Not an output colour policy (D2 open).
+    static func exportSourceNormalizedDebug(_ timeline: Timeline, media: [UUID: MediaAsset], enabled: Bool, to destination: ExportDestination,
+                                            diagnostics: SourceNormalizationLog? = nil, debugTopLayerOpacity: Double? = nil, options: Options = Options(),
+                                            progress: @escaping @Sendable (Double) async -> Void = { _ in }) async -> ExportOutcome {
+        guard enabled else { return .failed(.export("Internal source-normalized export is disabled.")) }
+        do {
+            let plan = try await CompositionPlanner.plan(timeline, media: media, settings: .m1)
+            let normalized = try await plan.replacingVideoCompositionWithSourceNormalizer(diagnostics: diagnostics, debugTopLayerOpacity: debugTopLayerOpacity)
+            try Task.checkCancellation()
+            return await exportPrepared(normalized, to: destination, sources: Array(media.values), options: options, stage: { _ in }, progress: progress)
+        } catch { return Task.isCancelled || error is CancellationError ? .cancelled : .failed(.export(String(describing: error))) }
+    }
     #endif
 
     private static func exportPrepared(_ p: PlannedComposition, to d: ExportDestination, sources: [MediaAsset],

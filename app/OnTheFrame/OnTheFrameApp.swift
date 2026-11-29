@@ -395,6 +395,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await FullPreviewParitySelfTest.run(folder: folder, args: args) }
             return
         }
+        if args.contains("-OTFSharedPlaybackProof"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // SP-EXPORT-E4D-SHARED-PLAYBACK-146: 공유 코어 재생·탐색 증명(Debug 전용, 명시적 인수로만)
+            Task { await SharedPlaybackProofSelfTest.run(folder: folder) }
+            return
+        }
+        if args.contains("-OTFSharedFrameProof"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // SP-EXPORT-E4D-SHARED-CORE-145: 공유 프레임 합성기 증명(Debug 전용, 명시적 인수로만)
+            Task { await SharedFrameProofSelfTest.run(folder: folder) }
+            return
+        }
         if let i = args.firstIndex(of: "-OTFPreviewL1"), i + 1 < args.count, let folder = urls.first(where: { $0.hasDirectoryPath }) {   // SP-EXPORT-E4D-SEMANTIC-ORACLE-113: L1 Preview 항목 영상 출력 대 Export(Debug 전용, 명시적 인수로만)
             Task { await PreviewOutputParityL1.run(folder: folder, args: args) }
             return
