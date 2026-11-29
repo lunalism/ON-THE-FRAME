@@ -1,5 +1,31 @@
 # 인계 요약 — ON THE FRAME
 
+## 2026-11-30 현행 인계 · SP-EXPORT-E4D-SHARED-PLAYBACK-V3-FINALIZATION-AND-RUNTIME-PREP-152 (v3.1 정교화, 로컬 체크포인트, 런타임 준비)
+
+아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다.
+
+| 항목 | 기록 |
+| --- | --- |
+| 기준 | `feature/spectrum-effects`. 작업 시작 시 HEAD `d8cafa0`, 원격 `795ebaf`. task 149 계측 커밋 `18b006c`를 만들었다. task 151·152 오프라인 체크포인트는 이 문서를 포함하는 별도 로컬 커밋이다. push 안 함. |
+| 승인(2026-11-30) | v3.1 정교화 A·B·C(D-048), task 149·151 별도 로컬 커밋, DEBUG 계측 구현만 허용(컴파일·실행·커밋 아님), CLAUDE.md 문서 표 참조, push 없음. |
+| 오프라인 | [계약 §12](diagnostics/SHARED-PLAYBACK-V3.md). 시험 163/163, mutation 16/16. 재연 TASK146·TASK149 = V3_INCONCLUSIVE(finding은 task 151과 같음). 동결 런타임 계획 §12.8과 `validate_runtime.py`. 결과는 `Results/SpExportE4d-RuntimePrep-20261130-01/`에 있다. |
+| 런타임 준비 | 새 DEBUG 계측은 `SharedPlaybackProofSelfTest.swift`에 커밋하지 않은 변경으로 남는다. 컴파일·실행하지 않았고, 동결 hash와 diff는 결과 폴더에 있다. 빌드 1회·실행 1회는 별도 승인이 필요하다. |
+| 열린 질문 | 계약 §11의 4(재생 중 seek 뒤 이전 버퍼 → 동결 규칙상 FAULT 가능)와 5(S01 표본 frame 0). |
+| 판단 | 과거 판정 유지: 145 PASS(프레임 1개), 146 FAIL, 147 V2_INCONCLUSIVE, 149 DIAG149. legacy C7 **FAIL**, E4-d **NO-GO**, 공개 Spectrum Export 차단, Cp13·x59 미해결. 두 로컬 커밋은 제품 수락이 아니다. |
+
+## 2026-11-30 현행 인계 · SP-EXPORT-E4D-SHARED-PLAYBACK-V3-OFFLINE-VALIDATOR-151 (계약·결정 문서화, 오프라인 검증기)
+
+아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다.
+
+| 항목 | 기록 |
+| --- | --- |
+| 기준 | `feature/spectrum-effects` @ `d8cafa0`. 원격 `795ebaf`보다 2커밋 앞서 있고 push 안 함. 커밋 안 된 task 149 계측 `app/OnTheFrame/SharedPlaybackProofSelfTest.swift`(diff `bb7f513a`)는 보존했고, 커밋하려면 별도 승인이 필요하다. 이번 작업에서는 문서와 오프라인 도구만 추가했다(커밋 안 함). |
+| 149–150 | 149: frame 0 중복의 특성을 밝혔다. 재생 명령 직후 다시 렌더된 같은 내용이었고, 요청은 frame 0 구간 안이었으며, 원인은 관측 불가다. DIAG149_NO_FAULT_OBSERVED_REPEAT_RECORDED. 150: 계약 개정 제안과 D2/D3/D6 패킷(읽기 전용). |
+| 승인(2026-11-30) | v3 계약(D-044, STALE 허용 오차 0), D2 조건부 Apple γ1.961(D-045), D3 encodedDomain 방향(D-046), D6 잠정 안전 정책만(D-047, 최종은 열림). DEBUG 런타임은 별도 승인이 필요하다. |
+| 151 오프라인 | [SHARED-PLAYBACK-V3.md](diagnostics/SHARED-PLAYBACK-V3.md). 검증기 `app/diagnostics/SharedPlaybackV3/`. 합성 시험 104/104 통과, mutation 9/9. 재연: TASK146_V3_OFFLINE_REPLAY = V3_INCONCLUSIVE(생명주기·요청 시각·해시 없음), TASK149_V3_OFFLINE_REPLAY = V3_INCONCLUSIVE(A·B OK, frame 0은 TRANSITION_REPEAT_COMPATIBLE. C는 end-of-item 미기록, D는 재생 Preview/Reader 표본 없음). 결과는 `Results/SpExportE4d-PlaybackV3-20261130-01/`에 있다. |
+| 남은 런타임 항목 | end-of-item 알림, 일시정지 위치, 재생 Preview/Reader 표본 8개, 재개 재생, 빠른 전환, seek 대체, END_HOLD, 재시작, polling 범위 증거. |
+| 판단 | 과거 판정 유지: 145 PASS(프레임 1개), 146 FAIL, 147 V2_INCONCLUSIVE, 149 DIAG149. legacy C7 **FAIL**, E4-d **NO-GO**, 공개 Spectrum Export 차단, Cp13·x59 미해결. |
+
 ## 2026-11-30 현행 인계 · SP-EXPORT-E4D 141–147 (DEBUG 증명·진단, 체크포인트)
 
 아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다. 외부 증거는 `/Volumes/Data/ON-THE-FRAME-Builds/Results/`의 `SpExportE4d-V1Validator-20261129-01`, `SharedCore-20261129-01`, `SharedPlayback-20261129-01`, `PlaybackV2-20261130-01`에 있다.

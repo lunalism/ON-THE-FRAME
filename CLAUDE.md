@@ -85,6 +85,7 @@ Claude Code는 [docs/DECISIONS.md](docs/DECISIONS.md)에 "확정"으로 기록�
 | [docs/EDITOR-PLAN.md](docs/EDITOR-PLAN.md) | 편집기 UI 첫 계획(화면 배치, 조작, 첫 마일스톤 M1, 엔진 재사용, 앱 구조 제안 — 미승인) |
 | [app/README.md](app/README.md) | 현재 실행 승인·자원 안전과 역사적 구현·검증 기록 |
 | [docs/diagnostics/A-010-preview-frame0.md](docs/diagnostics/A-010-preview-frame0.md) | A-010 프리뷰 경로 프레임 0 불일치 진단 요약(미해결, 재현 기록·확인된 사실·가설) |
+| [docs/diagnostics/SHARED-PLAYBACK-V3.md](docs/diagnostics/SHARED-PLAYBACK-V3.md) | 공유 재생 검증 계약 shared-playback-v3(v3.1 정교화 포함), 오프라인 검증기, 동결 런타임 시나리오 계획(제품 수락 아님) |
 | [docs/EXPERIMENT-PLAN.md](docs/EXPERIMENT-PLAN.md) | 단계별 실험 계획(E1 FHD → E2 4K → E3 3시간), 메모리·디스크 구조 제안, 승인 구분 |
 | [experiments/e1-fhd/README.md](experiments/e1-fhd/README.md) | E1 실험(E1-a 내보내기, E1-b 프리뷰) 코드 구성, 재현 명령, 결과·증거 경계, 소유자 관찰 체크리스트, 한계 |
 | [experiments/e3-fhd-10min/README.md](experiments/e3-fhd-10min/README.md) | E3-1 실험(10분 FHD) 코드 구성, 재현 명령, 결과·증거 경계, 소유자 확인, 한계 |

@@ -102,6 +102,11 @@
 | --- | --- | --- | --- |
 | D-042 | 2026-11-25 | 전체 Preview 대 Export parity 1단계 진단(DEBUG)에서 축소 모델은 고정 보정에 한 방향으로 의존한다: **CAL-B → RES-B → RES-C**(소유자 Option A). CAL-B는 보정 파라미터를 계산해 동결하고 파라미터 지문·출처(디스플레이 프로필, videoRect, 배율, 앱 바이너리 해시, 캡처 색 공간, fixture 해시)·판 v1 지문을 기록한다. 뒤 단계는 CAL-B를 바꾸지 않는다. RES-B는 동결된 CAL-B만 소비하며, 실행 전에 저장 지문과 재계산 지문의 일치·환경·판 지문을 확인하고 그 지문과 출처를 동결 RES-B에 기록한다. CAL-B를 다시 맞추거나 다른 보정으로 바꾸지 않는다. RES-C는 확립된 동결 RES-B를 요구하고, 그 모델이 기록한 CAL-B 지문이 받은 CAL-B와 같아야 한다. 모델을 다시 맞추거나 바꾸지 않는다. 실패 전파: CAL-B 실패·부재·환경 불일치 → CAL-V, 보정 의존 색, Preview 마스크, RES-B, RES-C, 보정 의존 충실도는 INCONCLUSIVE, Preview 끝 열·행은 NOT VERIFIED. CAL-B가 유효한데 RES-B가 미확립 → RES-C와 RES-B 의존 충실도는 INCONCLUSIVE, Preview 끝 열·행은 NOT VERIFIED. 원본 판별, Export 시각·크기·마스크·오탐·끝 열·행, 활성 층 수, 출력 메타데이터 관찰은 자기 전제가 유효하면 계속 판정한다 | G0 조건부 실패 규칙의 구체화이며 그 밖의 규칙은 바꾸지 않는다. 진단 계약일 뿐이며 실험 합성기의 제품 사용, 공개 Spectrum Export 차단 해제, D-041의 렌더링 범위 변경, O-04 종료를 뜻하지 않는다. [기록](#2026-11-25-전체-preview-대-export-parity-1단계-설계제안-g0-승인-대기)의 G1 마감 항목 |
 | D-043 | 2026-11-27 | **화면 독립성 제품 요구사항(소유자 승인, PRODUCT R-50).** 지원하는 macOS 화면 환경(내장·외장, HiDPI·비 HiDPI, backing scale 1·2)에서 올바르게 동작하며 특정 모니터·해상도·HiDPI 모드·backing scale·ICC 프로필 선택을 요구하지 않는다. 화면마다 같은 물리 휘도·raw 화면 RGB는 요구하지 않고, 내보내기 일관성은 파일 해시가 아닌 내용·시각·기하·색 메타데이터·허용 오차로 판단한다. **제품과 진단을 구분한다:** G4/G5 동결 CAL-B·RES-B는 기록된 화면 환경에만 유효한 진단 모델이다. 환경 불일치는 진단 전제 조건 실패이며 제품 비호환의 증거가 아니다. 다른 환경에서는 새 G4 순서를 실행하고, 호환되지 않는 환경 사이에서 모델을 재사용하지 않는다 | 요구사항과 구분만 승인됐다. G0 색 계약 v3·D-041·D-042·임계값 v1, 모델 출처·환경 지문·첫 이상 정지 규칙은 바꾸지 않는다. 검증 행렬·비교 기준·후속 변경은 제안이다([DISPLAY-INDEPENDENCE.md](DISPLAY-INDEPENDENCE.md)). 구현·런타임 검증, G4/G5 실행, 제품 코드 변경을 승인하지 않는다. [기록](#2026-11-27-화면-독립성-제품-요구사항소유자-승인-sp-export-e4d-display-independence-107) |
+| D-044 | 2026-11-30 | **공유 재생 검증 계약 `shared-playback-v3` 채택(소유자 승인 A·B, SP-EXPORT-E4D-SHARED-PLAYBACK-V3-OFFLINE-VALIDATOR-151).** A 고유 프레임 연속성(구간별, 반환 시각 기준), B 획득 무결성과 반복 분류, C 생명주기·구간 전환, D 시각·화소·신원·메타데이터 일치(task 146 요구 유지와 재생 Preview/Reader 표본), E 관측성(판정 입력이 아님). 반열린 프레임 구간과 정확한 유리수 시각을 쓴다. 통제 검증에서 증명된 **STALE은 허용 오차 0으로 FAULT**다. 전환 직후 반복 1회만 OK이고, 재생 도중 반복과 초과 전환 반복은 REVIEW다 | 통제된 video-output 증거의 검증 계약이다. 실제 화면 표시·제품 재생·화면 간 색·내보내기·성능 수락이나 출시 준비를 뜻하지 않는다. 과거 판정(145·146·147·149)을 바꾸지 않는다. 세부 사항: [SHARED-PLAYBACK-V3.md](diagnostics/SHARED-PLAYBACK-V3.md). DEBUG 런타임 검증과 제품 통합은 별도 승인이 필요하다. [기록](#2026-11-30-shared-playback-v3와-d2d3d6소유자-승인-sp-export-e4d-shared-playback-v3-offline-validator-151) |
+| D-045 | 2026-11-30 | **D2 조건부 채택: Apple γ1.961.** 측정한 γ1.9609375 모델을 포함하며, 조사한 macOS 색 관리 경로와 맞춘다. 출력 메타데이터는 BT.709로 표기하는 방향을 조건부 정책으로 유지한다 | **조건:** 외부 플레이어 해석 검증, 출력 메타데이터 의미 검증, R-50 유지, Cp13 미해결 유지. Apple 해석과 정식 BT.709 전달 함수가 수학적으로 같다고 주장하지 않으며, 플랫폼 간 같은 모습을 주장하지 않는다. 제품 전달 함수 변경은 승인하지 않는다 |
+| D-046 | 2026-11-30 | **D3 제품 방향: encodedDomain(인코딩 영역) 합성.** 기존 자막·Spectrum의 의도된 모습을 가능한 한 유지한다. linearLight는 DEBUG 실험 경로로 남긴다. 사용자가 고르는 합성 모드는 만들지 않는다. 원본 색 정규화와 overlay 합성 영역은 개념상 분리한다 | SharedFrameCore 실험은 실제 제품 자막·Spectrum 통합의 정확성을 증명하지 않는다. 향후 실제 overlay 통합 검증이 필요하다. 제품 합성 변경은 승인하지 않는다 |
+| D-047 | 2026-11-30 | **D6 잠정 안전 정책만 승인.** 현재 실험 증명 범위에서 보수적 거부를 유지한다. 없거나 모호한 원본 색 정보를 추측하지 않는다. 원본과 프로젝트 데이터를 보존하고, 지원하지 않는 원본을 조용히 다르게 해석하지 않는다 | **최종 제품 미디어 호환성은 열림.** 조사 범주(표기 없음, 모호한 메타데이터, full range, 실제 미지원)를 따로 둔다. 표기 없음과 full range를 영구 미지원 형식으로 선언하지 않는다. 확정 전에 전용 fixture와 호환성 평가가 필요하다. 원래 D6 선택지 목록은 task 150에서 찾지 못했으며, 역사적 사실로 재구성하지 않는다 |
+| D-048 | 2026-11-30 | **shared-playback-v3.1 계약 정교화(소유자 승인 A·B·C, SP-EXPORT-E4D-SHARED-PLAYBACK-V3-FINALIZATION-AND-RUNTIME-PREP-152).** A: 시작 프레임 이월을 8개 조건이 모두 성립할 때만 인정한다. 이월한 프레임은 실제 PLAY 획득이나 재생 표본이 아니다. B: 일반 활성 PLAY의 STALE·AHEAD는 허용 오차 0으로 유지한다. 마지막 프레임을 요청 ≥ item 길이로 받았고 end-of-item 전인 좁은 경우만 `END_BOUNDARY_UNRESOLVED`(INCOMPLETE)이며, 자동으로 해소하지 않는다. C: host 시각 역행은 증거 무결성 문제(INCOMPLETE)다. 창 안의 순서 의존 결함은 증명되지 않은 것으로 낮추고, 독립 결함은 FAULT를 유지한다 | D-044를 대체하지 않고 해석을 구체화한다. 계약 [§12](diagnostics/SHARED-PLAYBACK-V3.md#12-v31-소유자-승인-정교화-2026-11-30-kst-sp-export-e4d-shared-playback-v3-finalization-and-runtime-prep-152). 오프라인 검증만 했고 런타임 검증·제품 수락이 아니다. D-045·D-046·D-047의 조건·한계는 그대로다. [기록](#2026-11-30-shared-playback-v31-정교화와-로컬-체크포인트소유자-승인-sp-export-e4d-shared-playback-v3-finalization-and-runtime-prep-152) |
 
 ## 2. 제안 (미승인)
 
@@ -2335,3 +2340,55 @@ v1.0 최종 수락 전에는 실제 Mac에서의 메모리 누수 점검과 긴 
 - 바뀌지 않은 것: 컴파일러 RSS(조기 1280 MiB), 작업 트리 RSS(약 2.7 GiB), 예측 guard, memory pressure 조건, 고유 증거 보존, 자동 재시도 금지. 색 parity 임계값과 G0·D-041·D-042도 그대로다.
 - 과거 작업 폴더의 실행기·감시기(`Results/*`)는 당시 값을 담은 증거라 고치지 않는다. 새 작업의 실행기는 이 기준을 쓴다.
 - 오래된 재빌드 가능 산출물은 삭제보다 보관 이동을 우선한다. 이동과 삭제는 대상마다 소유자 승인을 받는다.
+
+### 2026-11-30 shared-playback-v3와 D2/D3/D6(소유자 승인, SP-EXPORT-E4D-SHARED-PLAYBACK-V3-OFFLINE-VALIDATOR-151)
+
+소유자는 2026-11-30 KST에 task 150 검토 뒤 제시된 여덟 항목을 승인했다.
+
+| 항목 | 내용 |
+| --- | --- |
+| A | v3 채택 → D-044 |
+| B | 증명된 STALE 허용 오차 0 → D-044 |
+| C | D2 조건부 → D-045 |
+| D | D3 방향 → D-046 |
+| E | D6 잠정 정책만 → D-047 |
+| F | task 149 계측(`SharedPlaybackProofSelfTest.swift`, 커밋 안 됨)을 보존한다. 커밋은 따로 검토·승인받는다 |
+| G | 독립 오프라인 검증기 구현·시험 |
+| H | DEBUG 런타임 검증(앱 빌드·실행 포함)은 별도 승인 |
+
+- **구현(오프라인):** `app/diagnostics/SharedPlaybackV3/`, Python 표준 라이브러리만 사용.
+  - 합성 시험 104/104 통과, mutation 점검 9/9 탐지.
+  - task 146·149 재연은 모두 **V3_INCONCLUSIVE**다. 결과 폴더는 `Results/SpExportE4d-PlaybackV3-20261130-01/`이다.
+  - 세부 사항은 [SHARED-PLAYBACK-V3.md](diagnostics/SHARED-PLAYBACK-V3.md) §7–§9.
+- **바뀌지 않은 것:**
+  - 과거 판정: 145 SHARED_CORE_PROOF_PASS(프레임 1개), 146 PLAYBACK_TIMING_OR_PIXEL_FAIL, 147 V2_INCONCLUSIVE, 149 DIAG149_NO_FAULT_OBSERVED_REPEAT_RECORDED
+  - S2B legacy C7 FAIL, E4-d production NO-GO, 공개 Spectrum Export 차단
+  - G0·D-041·D-042·D-043/R-50, Cp13·x59 미해결
+  - Swift 소스(제품·DEBUG) 변경 없음, 빌드·실행 없음, 커밋·push 없음
+- **승인하지 않은 것:** 제품 통합, 제품 렌더링·색 처리 변경, 커밋·push, 출시 gate 제거, DEBUG 런타임 실행.
+- **계약 해석 모호점(소유자 검토):** 시작 프레임 이월, PLAY 중 끝 경계 경합, host 시각 비단조의 분류. [SHARED-PLAYBACK-V3.md §11](diagnostics/SHARED-PLAYBACK-V3.md#11-계약-해석상의-모호점-소유자-검토)
+
+### 2026-11-30 shared-playback-v3.1 정교화와 로컬 체크포인트(소유자 승인, SP-EXPORT-E4D-SHARED-PLAYBACK-V3-FINALIZATION-AND-RUNTIME-PREP-152)
+
+소유자는 2026-11-30 KST에 task 151 검토 뒤 아래를 승인했다.
+
+| 항목 | 내용 |
+| --- | --- |
+| A | 시작 프레임 이월 조건부 허용 → D-048 |
+| B | 끝 경계 경합 정교화 → D-048 |
+| C | host 시각 역행 INCOMPLETE → D-048 |
+| D | task 149 계측의 별도 로컬 커밋 |
+| E | 정교화와 오프라인 검증 통과 뒤 task 151의 별도 로컬 커밋 |
+| F | DEBUG 런타임 계측 **구현만** 허용(컴파일·실행 아님). 새 계측은 커밋하지 않고 별도 검토를 받는다 |
+| G | CLAUDE.md 문서 표에 v3 계약 참조 추가 |
+| H | push하지 않음 |
+
+- **task 149 체크포인트:** `18b006c9d26608c05a337a684d50199154d93ba5`(`SharedPlaybackProofSelfTest.swift`만, DEBUG 전용 관측 계측). 과거 task 149 증거(BUILD SUCCEEDED, 진단 실행 1회, DIAG149_NO_FAULT_OBSERVED_REPEAT_RECORDED)를 그대로 기록했고, 이 커밋이 다시 실행한 것은 없다.
+- **오프라인 결과(task 152):** 합성 시험 163/163 통과, mutation 16/16 탐지. task 146·149 재연은 모두 V3_INCONCLUSIVE이고 finding은 task 151 재연과 같다. 바뀐 기존 시험 기대값은 1건이며 근거와 함께 계약 §12.5에 적었다.
+- **바뀌지 않은 것:**
+  - 과거 판정: 145 SHARED_CORE_PROOF_PASS(프레임 1개), 146 PLAYBACK_TIMING_OR_PIXEL_FAIL, 147 V2_INCONCLUSIVE, 149 DIAG149_NO_FAULT_OBSERVED_REPEAT_RECORDED, task 151 재연 결과
+  - S2B legacy C7 FAIL, E4-d production NO-GO, 공개 Spectrum Export 차단
+  - G0·D-018·D-041·D-042·D-043/R-50, Cp13·x59 미해결
+  - D-045(D2 조건부, 외부 플레이어·메타데이터 검증 필요), D-046(D3 encodedDomain 방향, linearLight는 DEBUG 실험, 실제 overlay 통합 미검증), D-047(D6 잠정 정책만, 최종 호환성 열림)
+- **승인하지 않은 것:** Swift 컴파일·typecheck, 앱 빌드, 런타임 실행, 새 계측 커밋, push, 제품 통합, gate 변경.
+- **열린 질문:** 계약 §11의 4(재생 중 seek 뒤의 이전 버퍼)와 5(S01 재생 표본 frame 0).
