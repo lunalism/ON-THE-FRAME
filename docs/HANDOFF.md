@@ -1,5 +1,44 @@
 # 인계 요약 — ON THE FRAME
 
+## 2026-11-30 현행 인계 · SP-EXPORT-E4D 141–147 (DEBUG 증명·진단, 체크포인트)
+
+아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다. 외부 증거는 `/Volumes/Data/ON-THE-FRAME-Builds/Results/`의 `SpExportE4d-V1Validator-20261129-01`, `SharedCore-20261129-01`, `SharedPlayback-20261129-01`, `PlaybackV2-20261130-01`에 있다.
+
+| 작업 | 기록 |
+| --- | --- |
+| 141 | 3영역(GEO-G / COLOR-F / GEO-E) 오프라인 검증기 프로토타입. ROI별 의존 규칙을 쓴다. task 139 재연 결과는 GEO-G INSUFFICIENT(x59), COLOR-F DISCREPANCY_OPEN(Cp13), GEO-E RECORDED다. 활성화하지 않았다. S2B FAIL 유지. |
+| 142 | 소유자 결정 패키지(O-C7-17·2·14·15·5·16, D2/D3/D6 비교). Cp13 잔차 부호 정리: 관측 − 예측 = Cb −0.546, Cr −1.084. D2/D3/D6 **열림**. |
+| 143 | 현재 Preview의 최종 합성(AVPlayerLayer + CALayer 오버레이)은 디스플레이와 무관한 오프스크린 관측이 **불가(NOT_OBSERVABLE)**하다. 제품 Export 오버레이는 Y′CbCr 코드값으로 합성하고, DEBUG S1은 선형광으로 합성한다(코드 확인). |
+| 144 | Preview와 Export가 공유하는 프레임 합성기 설계 검토. 불변 snapshot을 instruction으로 전달하고, Preview는 AVPlayerItem.videoComposition, Export는 reader 어댑터를 쓴다. SDK 근거상 기술적으로 가능하다. |
+| 145 | **Shared Frame Core DEBUG 증명 PASS(프레임 1개).** 같은 compositor가 Preview 경로(AVPlayerItemVideoOutput)와 Reader 경로(AVAssetReaderVideoCompositionOutput)에서 frame 10/30을 만들었고 바이트 단위로 같았다. 선형광 170/175, 인코딩 영역 126/152가 사전 기준과 정확히 일치했다. |
+| 146 | 창 없는 재생에서 고유 프레임 90개(0–89)를 관측했고 신원·화소·seek가 정확했다. 다만 시작 frame 0이 두 번 전달되어 사전 규칙상 **PLAYBACK_TIMING_OR_PIXEL_FAIL**이며, 이 판정을 유지한다. **정정:** task 146 보고의 "seek 대상마다 두 번 렌더"는 틀렸다. seek 대상은 각각 한 번 렌더됐다(재생 중 렌더와 합쳐 센 오류). 두 번 렌더된 것은 frame 0뿐이다. |
+| 147 | 중복 메커니즘은 **INCONCLUSIVE**다(seek→재생 인계가 가장 유력한 가설). 단계 인식 계약 `shared-playback-v2`를 제안했다(활성화 안 함). 합성 대조는 13/13 충족, task 146을 재연한 결과는 **V2_INCONCLUSIVE**다(단계·요청 시각·화소 해시·렌더 출처가 기록되지 않음). |
+| DEBUG 기술 부채 | `capturePreEncoderROI`(136)는 더 이상 쓰이지 않는다. `SharedPlaybackProofSelfTest.swift:51`에 불필요한 `try` 경고가 있다. `PreviewOutputParityL1Patches.swift`(467줄)에 여러 진단이 섞여 있다. |
+| 판단 | legacy C7 **FAIL**(134·136·139), E4-d **NO-GO**, 공개 Spectrum Export 차단, D2/D3/D6 열림. 관리 저장공간 조기 중지 39.25 GiB / hard 40 GiB. |
+
+## 2026-11-29 현행 인계 · SP-EXPORT-E4D 색 정규화·기하 진단 113–140 (DEBUG, 문서 정리)
+
+아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다. 외부 증거 폴더는 `/Volumes/Data/ON-THE-FRAME-Builds/Results/` 아래의 `SpExportE4d-…` 이름으로 적는다.
+
+| 대상 | 확인한 상태 |
+| --- | --- |
+| 기준 | `feature/spectrum-effects` @ `795ebaf`(원격과 같음). 커밋 안 된 DEBUG 변경 셋: `ExportService.swift`(내부 `exportSourceNormalizedDebug`), `SourceNormalizedComposition.swift`(새 파일, untracked, 136의 읽기 전용 출력 검사 hook 포함), `PreviewOutputParityL1Patches.swift`(S2B 장면, 136·139 캡처). 커밋하거나 되돌릴지는 결정 대기다. 115B(`d388046`), 116A(`1da8974`), 126 S1 normalizer(`795ebaf`)만 커밋됐다. |
+| 113–128 | 113 L1 측정 계약 초안(제안, 미수락). 115A Preview·Export 패치 비교(탐색). 115B DEBUG L1 패치 기록기. 116A 관리 예산 결정. 117 독립 I_PCM fixture SD601/SD709(무손실, 해시 45개). 119 S0 MIXED 미실행. 121 S0C 동일성 gate STOP(패치 12 Cb 72→73). 123 S0E overlay 하위 실험 무효(행 원점 가정). 126 S1 `SourceColorNormalizer` 시험 5 PASS/1 FAIL(시험 설계 결함, 미재실행, NOT PASSED). 114·125는 작업 번호 대응을 확인하지 못했다. 118A·120·122·124·127–128은 기록은 있으나 이 인계에서 요약을 다시 확인하지 않았다. |
+| 129 S2A | S1 정규화기를 실제 Export 경로(DEBUG)에 이었다. I601·I709 단일 소스 Export가 완료됐다(기술 연결, 임계값 없는 분석). **정정:** "compositor 원본 시각 = 출력 시각"은 QTMovieTime(=합성 시각)끼리 비교한 것이었다. 원본 PTS의 독립 증거가 아니다(131에서 확인). |
+| 130 S2B 혼합 | **Export FAIL.** frame 10–13에서 `conflictingBufferMatrix`가 났다. `run130.zsh`의 "pass completed"는 Export 결과를 보지 않은 **거짓 완료 문구**다. 134부터 단계별 gate(validate134)로 판정한다. |
+| 131–133 | 131: 한 합성 트랙에서 원본이 바뀌면 709 화소에 601 첨부가 남는다. 131의 `manifest.sha256`이 자기 자신을 목록에 넣어 자체 검사 1/22가 FAILED한다(증거는 그대로 둔다). 132: 트랙을 나눠도 같다. 133: 기본 설정에서 첨부는 첫 원본을 따르고, `canConformColorOfSourceFrames = YES`이면 각 선언과 같아진다. |
+| 134 | canConform과 출처 검사를 넣었다. Export 완료 30/30. C1–C6·C8·C9 PASS, **legacy C7(기하) FAIL**(frame 20·21, x=240 겹침 경계). **S2B FAIL.** 분석기 결함 A·B는 공개했고, C7에는 영향이 없다. |
+| 135–136 | 135: 경계 이동은 없고, 저대비 중점 판정이 취약하다. 136: 인코딩 전 x240 = 61로 legacy 규칙상 모두 통과했고, 디코딩 후 59·60으로 재현됐다 → **CLASS A**(차이는 compositor 인계 뒤, 하위 단계는 미구분). S2B FAIL 유지. |
+| 137–138 | 기하 계약을 GEO-G(인코딩 전)와 GEO-E(인코딩 출력)로 나누는 제안(`s2b-geometry-v0`, 미활성)과 오프라인 프로토타입. 실제 판정은 INSUFFICIENT_EVIDENCE. 명칭: S2B C7(기하) ≠ G0 C7(출력 메타데이터). |
+| 139 | 독립 CPU 기준(fixture 원본 화소, 선언 장면, γ1.961, 선형 합성 가정, bilinear, 리샘플링 가설 H1–H4)을 실행 전에 동결했다. 빌드 1회·Export 1회로 인코딩 전 30프레임을 모두 캡처했다. 측정한 짝 경계에서 공간 이동은 관찰되지 않았다(모델 없는 중심 ±0.023 px). **리샘플링 가설 H1(S-enc + fringe)**은 holdout 대부분과 일치했지만 **D 왼쪽 경계 x=59 화소는 불일치**(측정 24, H1 26.14, H2 16)다. H1은 완전히 검증된 것이 아니다. 사전 선언 규칙의 FAULT_DETECTED는 **Cp13 색차 잔차**(Cb 0.546, Cr 1.084) 때문이다. 디코딩은 legacy C7 FAIL(frame 20·21)을 재현했고, 디코딩 NV12는 134와 바이트 단위로 같다. |
+| 140 | 오프라인 검토. ICC 곡선은 원본·목적지 모두 순수 γ1.9609375다(가정과 같음). ICC 원색 행렬(차이 2.7e-4), 원본 자르기, 출력 자르기로는 Cp13을 설명하지 못한다 → 원인 미확정. x59는 경계 모델이 불완전하다는 가설이다. 책임 분리 초안 `s2b-geometry-v1`(GEO-G / COLOR-F / GEO-E, 미활성). |
+| 실험 상태 | S1 정규화기와 S2A·S2B 경로는 DEBUG 실험이다. 제품 Export, Preview, 공개 Spectrum Export는 바뀌지 않았다. γ1.961은 EXPERIMENTAL이고 opacity 0.5는 DEBUG 실험 값이다. |
+| 열린 정책 | **D2**(Apple γ1.961 대 정식 BT.709 전달), **D3**(선형광 대 인코딩 영역 합성), **D6**(표기 없는·full range·지원 안 되는 원본) 모두 열려 있다. 기하 계약 결정 O-C7-1~16도 열려 있다. |
+| 자원 | 관리 저장공간 조기 중지 **39.25 GiB**, hard **40 GiB**(2026-11-27 결정, 단일 기준 `app/scripts/storage-budget.sh`). 최근 측정 약 20.6 GiB. 아래 107 절의 "조기 중지 19.25"는 그때의 이전 값이다. |
+| 판단 | **S2B FAIL**(legacy C7, 134·136·139). E4-d **NO-GO**. 공개 Spectrum Export 차단. |
+
+**다음 승인(각각 별도).** `s2b-geometry-v1` 책임 분리 승인 여부 · COLOR-F Cp13 원인 조사 범위 · x59 경계 모델 조사 또는 제외 · DEBUG 변경 커밋/되돌림 · D2/D3/D6 정책
+
 ## 2026-11-27 현행 인계 · SP-EXPORT-E4D-DISPLAY-INDEPENDENCE-107 (문서 전용) / 103–106 기록
 
 아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다.
