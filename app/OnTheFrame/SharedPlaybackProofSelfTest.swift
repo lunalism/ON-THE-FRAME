@@ -4,6 +4,7 @@ import AVFoundation
 import CoreVideo
 import CryptoKit
 import Darwin
+import IOSurface
 @testable import OnTheFrameEngine   // DEBUG-internal SourceNormalizedComposition / SharedFrameCore
 
 /// SP-EXPORT-E4D-SHARED-PLAYBACK-146 (DEBUG only, explicit argument `-OTFSharedPlaybackProof`): bounded headless playback, seeks and paused
@@ -31,8 +32,9 @@ enum SharedPlaybackProofSelfTest {
     struct ModeResult: Codable {
         var mode = "", snapshotID = "", playback = Playback(), seeks: [SeekObs] = []
         var compositor: [String: [String: Int]] = [:], renderMs: [String: [Double]] = [:], renderedFrames: [String: [String]] = [:], errors: [String] = []
+        var trace: Trace149.Dump? = nil   // 149: event provenance (nil in task 146 results)
     }
-    struct Result: Codable { var version = "shared-playback-proof-146", startedUTC = "", finishedUTC = "", appBinarySHA256 = "", sourceSHA256 = "", sourceSHA256After = "", overlay = "", timeline = "", modes: [ModeResult] = [], setup: [String] = [], notes: [String] = [] }
+    struct Result: Codable { var version = "shared-playback-proof-149", startedUTC = "", finishedUTC = "", appBinarySHA256 = "", sourceSHA256 = "", sourceSHA256After = "", overlay = "", timeline = "", modes: [ModeResult] = [], setup: [String] = [], notes: [String] = [] }
 
     @MainActor static func run(folder: URL) async {
         var r = Result(); let iso = ISO8601DateFormatter(); r.startedUTC = iso.string(from: Date())
@@ -60,6 +62,10 @@ enum SharedPlaybackProofSelfTest {
             let snap = try RenderSnapshot(id: "proof146-\(mode.rawValue)", mode: mode, overlay: SharedFrameProofSelfTest.overlay); m.snapshotID = snap.id
             let pLog = SourceNormalizationLog(), rLog = SourceNormalizationLog()
             for lg in [pLog, rLog] { lg.setSourceInspector { PreviewOutputParityL1.inspectFixtureSource($0, $1) } }
+            // 149: existing read-only output hook (after render, before finish); returns nil so outputCapture stays unset.
+            let trace = Trace149()
+            pLog.setOutputInspector { t, seq, pb in trace.render(adapter: "preview", t, seq, pb); return nil }
+            rLog.setOutputInspector { t, seq, pb in trace.render(adapter: "reader", t, seq, pb); return nil }
             let pp = try await plan.replacingVideoCompositionWithSourceNormalizer(diagnostics: pLog, snapshot: snap)
             let rp = try await plan.replacingVideoCompositionWithSourceNormalizer(diagnostics: rLog, snapshot: snap)
             let item = AVPlayerItem(asset: pp.composition); item.videoComposition = pp.videoComposition
@@ -67,14 +73,18 @@ enum SharedPlaybackProofSelfTest {
             item.add(output)
             let player = AVPlayer(playerItem: item); player.isMuted = true
             m.playback.instructionSnapshotIDs = (pp.videoComposition.instructions.compactMap { ($0 as? SourceNormalizedInstruction)?.snapshot?.id })
-            m.playback = await playback(item: item, output: output, player: player, base: m.playback)
+            m.playback = await playback(item: item, output: output, player: player, base: m.playback, trace: trace)
             for k in seekFrames {
                 var s = SeekObs(); s.frame = k
-                (s.preview, s.previewObs) = await previewSeek(k, item: item, output: output, player: player, mode: mode.rawValue, out: out)
+                (s.preview, s.previewObs) = await previewSeek(k, item: item, output: output, player: player, mode: mode.rawValue, out: out, trace: trace)
+                trace.event("readerFrameRequested", "\(k)/30", phase: "READER_\(k)")
                 (s.reader, s.readerObs) = await readerFrame(k, rp, mode: mode.rawValue, out: out)
+                trace.event("readerFrameReturned", s.readerObs == nil ? "none" : (s.reader.returnedTime ?? "?"))
                 m.seeks.append(s)
             }
+            trace.event("pauseRequested", "teardown", phase: "TEARDOWN")
             player.pause(); player.replaceCurrentItem(with: nil)
+            m.trace = trace.dump
             for (name, lg) in [("preview", pLog), ("reader", rLog)] {
                 let s = lg.snapshot
                 m.compositor[name] = ["finished": s.finished, "cancelled": s.cancelled, "failed": s.failed, "renderedRecords": s.frames.count]
@@ -89,56 +99,77 @@ enum SharedPlaybackProofSelfTest {
     }
 
     // MARK: playback (bounded 6 s wall clock)
-    @MainActor static func playback(item: AVPlayerItem, output: AVPlayerItemVideoOutput, player: AVPlayer, base: Playback) async -> Playback {
+    @MainActor static func playback(item: AVPlayerItem, output: AVPlayerItemVideoOutput, player: AVPlayer, base: Playback, trace: Trace149) async -> Playback {
         var p = base
         let readyBy = CACurrentMediaTime() + 10
         while item.status == .unknown && CACurrentMediaTime() < readyBy { try? await Task.sleep(nanoseconds: 20_000_000) }
         guard item.status == .readyToPlay else { p.missing.append("item not ready \(item.status.rawValue)"); return p }
         p.compositorClass = item.customVideoCompositor.map { String(describing: type(of: $0)) } ?? "nil (builtin)"
-        guard await seek(player, .zero) else { p.missing.append("seek to 0 did not complete"); return p }
+        trace.event("itemReady", "status \(item.status.rawValue)", phase: "SEEK0")
+        guard await seek(player, .zero, trace: trace, label: "0/1") else { p.missing.append("seek to 0 did not complete"); return p }
+        // 149: one non-acquiring query after the seek completion and before play (hasNewPixelBuffer only; no copy, nothing marked acquired).
+        trace.event("probeHasNewAfterSeek0", "hasNew(0/1)=\(output.hasNewPixelBuffer(forItemTime: .zero)) itemTime \(tstr(item.currentTime()))")
         let t0 = CACurrentMediaTime(); var lastWake = t0, lastSample = t0 - 1, seen = Set<String>()
+        trace.event("playCommandIssued", "rate = 1", phase: "PLAY")
         player.rate = 1; p.started = true
+        var lastRate = "", progressing = false, firstAcq = false, exitReason = "6 s wall-clock bound"
         while CACurrentMediaTime() - t0 < 6 {
             let now = CACurrentMediaTime(); p.wakeIntervalsMs.append((now - lastWake) * 1000); lastWake = now
+            let rs = "rate \(player.rate) timeControl \(player.timeControlStatus.rawValue)"
+            if rs != lastRate { lastRate = rs; trace.event("observedPlayerRate", rs) }
+            if !progressing && item.currentTime() > .zero { progressing = true; trace.event("playbackProgressing", "itemTime \(tstr(item.currentTime()))") }
             if now - lastSample >= 0.1 { lastSample = now; p.itemTimeSamples.append([now - t0, item.currentTime().seconds]); p.rssMiB.append([now - t0, residentMiB()]) }
             let it = output.itemTime(forHostTime: now)
-            if output.hasNewPixelBuffer(forItemTime: it) {
+            let hasNew = output.hasNewPixelBuffer(forItemTime: it)
+            if !hasNew { trace.hasNewFalse(it, earlyWindow: now - t0 < 0.2) }
+            if hasNew {
                 var shown = CMTime.invalid
                 if let pb = output.copyPixelBuffer(forItemTime: it, itemTimeForDisplay: &shown) {
+                    let slot = trace.reserve()
                     var o = analyse(pb); o.time = shown.isNumeric ? "\(shown.value)/\(shown.timescale)" : "non-numeric"; o.wall = now - t0
+                    trace.acquisition(slot, context: "playback", requested: it, hasNew: true, returned: shown, itemNow: item.currentTime(), obs: o, pb)
+                    if !firstAcq { firstAcq = true; trace.event("firstFrameAcquired", o.time) }
                     if seen.contains(o.time) { p.duplicates.append(o.time) } else { seen.insert(o.time) }
                     p.frames.append(o)
-                }
+                } else { trace.event("copyReturnedNil", "requested \(tstr(it)) after hasNew=true") }
             }
-            if item.currentTime() >= CMTime(value: 89, timescale: 30) && player.rate == 0 { break }
+            if item.currentTime() >= CMTime(value: 89, timescale: 30) && player.rate == 0 { exitReason = "item time >= 89/30 and rate 0"; break }
             try? await Task.sleep(nanoseconds: 4_000_000)
         }
         p.wallSeconds = CACurrentMediaTime() - t0
         p.endStatus = "rate \(player.rate) timeControl \(player.timeControlStatus.rawValue) itemTime \(item.currentTime().value)/\(item.currentTime().timescale)"
+        trace.event("playbackCompleted", "\(exitReason); \(p.endStatus)", phase: "PLAY_END")
+        trace.event("pauseRequested", "after playback", phase: "PAUSED")
         player.pause()
         return p
     }
-    @MainActor static func seek(_ player: AVPlayer, _ t: CMTime) async -> Bool {
+    @MainActor static func seek(_ player: AVPlayer, _ t: CMTime, trace: Trace149, label: String) async -> Bool {
         final class Flag: @unchecked Sendable { var done = false, ok = false }
         let f = Flag()
-        player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { ok in f.ok = ok; f.done = true }
+        trace.event("seekRequested", "\(label) zero tolerance")
+        player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { ok in trace.event("seekCompletionCallback", "\(label) finished=\(ok) main=\(Thread.isMainThread)"); f.ok = ok; f.done = true }
         let by = CACurrentMediaTime() + 10
         while !f.done && CACurrentMediaTime() < by { try? await Task.sleep(nanoseconds: 20_000_000) }
         return f.done && f.ok
     }
 
     // MARK: paused seek (bounded: seek 10 s, acquisition 5 s)
-    @MainActor static func previewSeek(_ k: Int, item: AVPlayerItem, output: AVPlayerItemVideoOutput, player: AVPlayer, mode: String, out: URL) async -> (SharedFrameProofSelfTest.Capture, FrameObs?) {
+    @MainActor static func previewSeek(_ k: Int, item: AVPlayerItem, output: AVPlayerItemVideoOutput, player: AVPlayer, mode: String, out: URL, trace: Trace149) async -> (SharedFrameProofSelfTest.Capture, FrameObs?) {
         var c = SharedFrameProofSelfTest.Capture(); c.adapter = "preview"; c.mode = mode; c.requestedTime = "\(k)/30"
         c.compositorClass = item.customVideoCompositor.map { String(describing: type(of: $0)) } ?? "nil (builtin)"
+        trace.event("pauseRequested", "before seek \(k)/30", phase: "SEEK_\(k)")
         player.pause()
         let want = CMTime(value: CMTimeValue(k), timescale: 30)
-        guard await seek(player, want) else { c.missing.append("seek did not complete"); return (c, nil) }
+        guard await seek(player, want, trace: trace, label: "\(k)/30") else { c.missing.append("seek did not complete"); return (c, nil) }
+        trace.event("pausedAcquisitionStart", "\(k)/30 rate \(player.rate)", phase: "PAUSED_\(k)")
         let by = CACurrentMediaTime() + 5
         while CACurrentMediaTime() < by {
             c.attempts += 1
             var shown = CMTime.invalid
-            if output.hasNewPixelBuffer(forItemTime: want) || c.attempts % 10 == 1, let pb = output.copyPixelBuffer(forItemTime: want, itemTimeForDisplay: &shown) {
+            let hasNew = output.hasNewPixelBuffer(forItemTime: want)
+            if hasNew || c.attempts % 10 == 1, let pb = output.copyPixelBuffer(forItemTime: want, itemTimeForDisplay: &shown) {
+                let slot = trace.reserve()
+                trace.acquisition(slot, context: "pausedSeek \(k)/30 attempt \(c.attempts)", requested: want, hasNew: hasNew, returned: shown, itemNow: item.currentTime(), obs: analyse(pb), pb)
                 c.returnedTime = shown.isNumeric ? "\(shown.value)/\(shown.timescale)" : "non-numeric"
                 if shown.isNumeric && shown.value * 30 == CMTimeValue(k) * CMTimeValue(shown.timescale) {
                     c.acquisition = "paused zero-tolerance seek -> copyPixelBuffer(forItemTime: \(k)/30)"
@@ -173,6 +204,91 @@ enum SharedPlaybackProofSelfTest {
             reader.cancelReading(); c.missing.append("no reader sample at exactly \(k)/30 (last \(c.returnedTime ?? "none"))")
         } catch { c.missing.append("reader error: \(error)") }
         return (c, nil)
+    }
+
+    // MARK: SP-EXPORT-E4D-SHARED-PLAYBACK-149 event provenance (DEBUG, observation only)
+    static func tstr(_ t: CMTime) -> String { t.isNumeric ? "\(t.value)/\(t.timescale)" : "non-numeric" }
+    /// Lock-protected recorder. `seq` is one monotonic diagnostic sequence over harness events, acquisitions and compositor output-hook calls;
+    /// `t` is CACurrentMediaTime() (monotonic host seconds). `phase` is the HARNESS's own state label when the record was made. It is not a claim
+    /// about which framework operation initiated a compositor request (requests are asynchronous). Buffer address / IOSurface ID are diagnostic
+    /// only and never proof of semantic frame identity. Bounded: at most `cap` records per list; full-frame hashes only for composition time 0
+    /// and the first 5 records of each stream.
+    final class Trace149: @unchecked Sendable {
+        struct Event: Codable { var seq = 0, t = 0.0, phase = "", kind = "", detail = "" }
+        struct Acq: Codable {
+            var seq = 0, t = 0.0, phase = "", context = "", requestedItemTime = "", hasNew = false, returnedTime = "", itemCurrentTime = ""
+            var sid = -1, frameCode = -1, format = "", width = 0, height = 0, attachments = "", roiHash = "", fullHash: String? = nil, hashMs = 0.0
+            var bufferAddress = "", ioSurfaceID: UInt32? = nil, rois: [String: ROI] = [:]
+        }
+        struct Render: Codable { var seq = 0, t = 0.0, phaseAtHook = "", adapter = "", requestSequence = -1, compositionTime = "", roiHash = "", fullHash: String? = nil, hashMs = 0.0, bufferAddress = "", ioSurfaceID: UInt32? = nil }
+        struct Dump: Codable {
+            var clock = "CACurrentMediaTime (monotonic host seconds)", t0 = 0.0, events: [Event] = [], acquisitions: [Acq] = [], renders: [Render] = []
+            var hasNewFalsePolls: [String: Int] = [:], hasNewFalseEarly: [Event] = [], dropped = 0
+            var limits = "request arrival time and per-request cancellation are not exposed by the existing hook (aggregate counts only); no render-to-acquisition identifier exists"
+        }
+        static let cap = 2000
+        private let lock = NSLock(); private var d = Dump(), next = 0, phase = "SETUP", nAcq = 0, nRender: [String: Int] = [:]
+        init() { d.t0 = CACurrentMediaTime() }
+        var dump: Dump { lock.lock(); defer { lock.unlock() }; return d }
+        /// Reserves the next sequence number and timestamp at the moment of observation (before any hashing).
+        func reserve() -> (seq: Int, t: Double, phase: String) { lock.lock(); defer { lock.unlock() }; let s = next; next += 1; return (s, CACurrentMediaTime(), phase) }
+        func event(_ kind: String, _ detail: String = "", phase newPhase: String? = nil) {
+            lock.lock(); defer { lock.unlock() }
+            if let p = newPhase { phase = p }
+            let s = next; next += 1
+            if d.events.count < Self.cap { d.events.append(.init(seq: s, t: CACurrentMediaTime(), phase: phase, kind: kind, detail: detail)) } else { d.dropped += 1 }
+        }
+        func hasNewFalse(_ requested: CMTime, earlyWindow: Bool) {
+            lock.lock(); defer { lock.unlock() }
+            d.hasNewFalsePolls[phase, default: 0] += 1
+            if earlyWindow && d.hasNewFalseEarly.count < 50 { let s = next; next += 1; d.hasNewFalseEarly.append(.init(seq: s, t: CACurrentMediaTime(), phase: phase, kind: "hasNewFalse", detail: "requested \(SharedPlaybackProofSelfTest.tstr(requested))")) }
+        }
+        func acquisition(_ slot: (seq: Int, t: Double, phase: String), context: String, requested: CMTime, hasNew: Bool, returned: CMTime, itemNow: CMTime, obs o: FrameObs, _ pb: CVPixelBuffer) {
+            lock.lock(); let full = nAcq < 5 || (returned.isNumeric && returned.value == 0); nAcq += 1; lock.unlock()
+            let h = SharedPlaybackProofSelfTest.hashes(pb, full: full)
+            var a = Acq(seq: slot.seq, t: slot.t, phase: slot.phase, context: context, requestedItemTime: SharedPlaybackProofSelfTest.tstr(requested), hasNew: hasNew,
+                        returnedTime: SharedPlaybackProofSelfTest.tstr(returned), itemCurrentTime: SharedPlaybackProofSelfTest.tstr(itemNow))
+            a.sid = o.sid; a.frameCode = o.frameCode; a.format = o.format; a.width = CVPixelBufferGetWidth(pb); a.height = CVPixelBufferGetHeight(pb); a.attachments = o.attachments
+            a.roiHash = h.roi; a.fullHash = h.full; a.hashMs = h.ms; a.rois = o.rois
+            (a.bufferAddress, a.ioSurfaceID) = SharedPlaybackProofSelfTest.bufferIdentity(pb)
+            lock.lock(); if d.acquisitions.count < Self.cap { d.acquisitions.append(a) } else { d.dropped += 1 }; lock.unlock()
+        }
+        /// Called from the compositor queue through the existing output hook (after the render returned, before finish).
+        func render(adapter: String, _ time: CMTime, _ requestSequence: Int, _ pb: CVPixelBuffer) {
+            let slot = reserve()
+            lock.lock(); let full = nRender[adapter, default: 0] < 5 || time.value == 0; nRender[adapter, default: 0] += 1; lock.unlock()
+            let h = SharedPlaybackProofSelfTest.hashes(pb, full: full)
+            var r = Render(seq: slot.seq, t: slot.t, phaseAtHook: slot.phase, adapter: adapter, requestSequence: requestSequence, compositionTime: SharedPlaybackProofSelfTest.tstr(time),
+                           roiHash: h.roi, fullHash: h.full, hashMs: h.ms)
+            (r.bufferAddress, r.ioSurfaceID) = SharedPlaybackProofSelfTest.bufferIdentity(pb)
+            lock.lock(); if d.renders.count < Self.cap { d.renders.append(r) } else { d.dropped += 1 }; lock.unlock()
+        }
+    }
+    nonisolated static func bufferIdentity(_ pb: CVPixelBuffer) -> (String, UInt32?) {
+        ("\(Unmanaged.passUnretained(pb).toOpaque())", CVPixelBufferGetIOSurface(pb).map { IOSurfaceGetID($0.takeUnretainedValue()) })
+    }
+    /// SHA-256 over the visible bytes (no row padding): ROI hash = Y then CbCr rows of P0_IN, BG_IN, P0_OUT, BG_OUT; full = whole Y plane then CbCr plane.
+    nonisolated static func hashes(_ pb: CVPixelBuffer, full: Bool) -> (roi: String, full: String?, ms: Double) {
+        let t = CACurrentMediaTime()
+        guard CVPixelBufferGetPixelFormatType(pb) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, CVPixelBufferGetWidth(pb) == 1920, CVPixelBufferGetHeight(pb) == 1080,
+              CVPixelBufferLockBaseAddress(pb, .readOnly) == kCVReturnSuccess else { return ("unavailable", nil, 0) }
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let y = CVPixelBufferGetBaseAddressOfPlane(pb, 0), let c = CVPixelBufferGetBaseAddressOfPlane(pb, 1) else { return ("unavailable", nil, 0) }
+        let ypr = CVPixelBufferGetBytesPerRowOfPlane(pb, 0), cpr = CVPixelBufferGetBytesPerRowOfPlane(pb, 1)
+        func hex(_ h: SHA256.Digest) -> String { h.map { String(format: "%02x", $0) }.joined() }
+        var r = SHA256()
+        for (_, x0, y0, x1, y1) in rois {
+            for row in y0..<y1 { r.update(bufferPointer: UnsafeRawBufferPointer(start: y + row * ypr + x0, count: x1 - x0)) }
+            for row in (y0 / 2)..<(y1 / 2) { r.update(bufferPointer: UnsafeRawBufferPointer(start: c + row * cpr + x0, count: x1 - x0)) }
+        }
+        var f: String? = nil
+        if full {
+            var h = SHA256()
+            for row in 0..<1080 { h.update(bufferPointer: UnsafeRawBufferPointer(start: y + row * ypr, count: 1920)) }
+            for row in 0..<540 { h.update(bufferPointer: UnsafeRawBufferPointer(start: c + row * cpr, count: 1920)) }
+            f = hex(h.finalize())
+        }
+        return (hex(r.finalize()), f, (CACurrentMediaTime() - t) * 1000)
     }
 
     // MARK: in-app frame analysis (read-only)
