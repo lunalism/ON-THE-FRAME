@@ -1,5 +1,17 @@
 # 인계 요약 — ON THE FRAME
 
+## 2026-11-30 현행 인계 · SP-EXPORT-E4D-P1-PRODUCTION-PREVIEW-MINIMAL-INTEGRATION-158 (P1 승인, 설계 갱신)
+
+아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다. 아래 155–157 절의 "다음" 행은 이 절로 대체한다.
+
+| 항목 | 기록 |
+| --- | --- |
+| 기준 | `feature/spectrum-effects` @ `ab70a10`(작업 시작). 원격 `795ebaf`. 이 문서 커밋은 설계 문서와 결정·상태 기록만 담는다. P1 구현 소스와 시험 소스는 커밋하지 않은 변경으로 남는다. push 안 함. |
+| 승인(D-051) | 경계 B2와 P1 범위(base 영상만, 기본은 기존 Preview, DEBUG 실행 인수로만 활성화, 계획 단계 fallback, 생명주기 안전은 필수). Release Engine 추출은 조건부. O-2·O-5·O-7은 미룸. [설계 §0](PREVIEW-INTEGRATION-DESIGN.md#0-소유자-승인과-p1-확정-사항-2026-11-30-kst-task-158-d-051) |
+| 확인 | `cancelAllPending…`의 동기 비우기는 SDK 계약이라 유지하고 대기 시간만 줄인다. P1 composition은 Export에 도달하지 않는다(Export는 계획을 새로 만든다). |
+| 다음 | P1 구현 검토. 이어서 엔진 컴파일·단위 시험, guarded DEBUG 빌드, fixture 실행(P1 꺼짐/켜짐)을 각각 별도 승인. |
+| 판단 | 과거 판정 유지(155 `V3_REVIEW_REQUIRED` 포함). legacy C7 **FAIL**, E4-d **NO-GO**, 공개 Spectrum Export 차단, Cp13·x59 미해결, D2 조건부, D6 최종 OPEN. 독립 Export 수락 gate 정의는 찾지 못함(미해결 문서 항목). |
+
 ## 2026-11-30 현행 인계 · SP-EXPORT-E4D 155–157 (V3.2 런타임 1회, REVIEW 수용, 체크포인트, 제품 Preview 통합 설계)
 
 아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다. 아래 task 154 절의 "기준"과 "다음" 행은 이 절로 대체한다(그 절은 작성 당시에는 맞았다).

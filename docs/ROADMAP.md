@@ -2,6 +2,8 @@
 
 ## 현행 기능과 검증 경계
 
+**2026-11-30 · 제품 Preview P1 통합 승인(SP-EXPORT-E4D 158, 제품 동작 변경 없음).** 소유자가 통합 경계 B2와 P1 범위를 승인했다(D-051). P1은 base 영상만 다루고, DEBUG 실행 인수로만 켜지며, 기본은 기존 Preview다. 적격하지 않은 미디어는 계획 단계에서 기존 경로를 쓴다. 생명주기와 generation 안전성은 필수 구현 요건이다. 승인된 것은 소스 작성뿐이며, 컴파일·빌드·실행은 별도 승인이 필요하다. P1 구현은 커밋하지 않는다. overlay 색 변환식(O-2), overlay 이중 구조(O-5), Export 어댑터(O-7)는 미룬다. **S2B legacy C7 FAIL, E4-d NO-GO, 공개 Spectrum Export 비활성.** [설계](PREVIEW-INTEGRATION-DESIGN.md) · [인계](HANDOFF.md)
+
 **2026-11-30 · 공유 재생 v3.2 DEBUG 런타임 1회와 REVIEW 수용(SP-EXPORT-E4D 155–157, 제품 동작 변경 없음).** task 154 계측을 guarded 빌드 1회(179.74초, 컴파일러 RSS 표본 최대 1236.1 MiB)와 실행 1회(43.26초)로 검증했다. 동결 V3.2 판정은 **`V3_REVIEW_REQUIRED`**다: 13/14 NO_FAULT_OBSERVED, encodedDomain/S01에서 종료 뒤 render callback 1회 REVIEW, FAULT 0. 소유자가 task 156 권고 A를 승인했다(D-050). 불확실성을 유지한 채 제품 Preview 통합 *설계*로 진행하며, 이것은 PASS나 구현 승인이 아니다. `renderTraceComplete` 정의 문제는 DEBUG 기술 부채로 미룬다. v3.2 검증기·문서와 DEBUG 계측은 별도 로컬 커밋 2개다(push 안 함). 바로 아래 task 154 문단의 "계측은 컴파일·실행·커밋 전"은 이 문단으로 대체한다. **S2B legacy C7 FAIL, E4-d NO-GO, 공개 Spectrum Export 비활성.** [기록](DECISIONS.md#2026-11-30-task-155156-결과와-review-수용소유자-승인-sp-export-e4d-v32-checkpoint-and-production-preview-design-157) · [인계](HANDOFF.md)
 
 **2026-11-30 · 저장공간 회수와 공유 재생 계약 v3.2 런타임 전 보강(SP-EXPORT-E4D 154, 제품 동작 변경 없음).** 승인 목록 116개를 정리해 관리 예산을 22.20 → 12.10 GiB로 줄였다. S05 대체 판정의 계약 불일치를 고쳤다(D-049). 종료 뒤 관측과 시나리오 체크포인트를 추가했고, 시험 209개와 mutation 28/28를 통과했다. 계측은 컴파일·실행·커밋 전이다. **S2B legacy C7 FAIL, E4-d NO-GO, 공개 Spectrum Export 비활성.** [계약 §13](diagnostics/SHARED-PLAYBACK-V3.md) · [인계](HANDOFF.md)

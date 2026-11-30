@@ -109,6 +109,7 @@
 | D-048 | 2026-11-30 | **shared-playback-v3.1 계약 정교화(소유자 승인 A·B·C, SP-EXPORT-E4D-SHARED-PLAYBACK-V3-FINALIZATION-AND-RUNTIME-PREP-152).** A: 시작 프레임 이월을 8개 조건이 모두 성립할 때만 인정한다. 이월한 프레임은 실제 PLAY 획득이나 재생 표본이 아니다. B: 일반 활성 PLAY의 STALE·AHEAD는 허용 오차 0으로 유지한다. 마지막 프레임을 요청 ≥ item 길이로 받았고 end-of-item 전인 좁은 경우만 `END_BOUNDARY_UNRESOLVED`(INCOMPLETE)이며, 자동으로 해소하지 않는다. C: host 시각 역행은 증거 무결성 문제(INCOMPLETE)다. 창 안의 순서 의존 결함은 증명되지 않은 것으로 낮추고, 독립 결함은 FAULT를 유지한다 | D-044를 대체하지 않고 해석을 구체화한다. 계약 [§12](diagnostics/SHARED-PLAYBACK-V3.md#12-v31-소유자-승인-정교화-2026-11-30-kst-sp-export-e4d-shared-playback-v3-finalization-and-runtime-prep-152). 오프라인 검증만 했고 런타임 검증·제품 수락이 아니다. D-045·D-046·D-047의 조건·한계는 그대로다. [기록](#2026-11-30-shared-playback-v31-정교화와-로컬-체크포인트소유자-승인-sp-export-e4d-shared-playback-v3-finalization-and-runtime-prep-152) |
 | D-049 | 2026-11-30 | **shared-playback-v3.2 런타임 전 수정(소유자 승인 B·C·D·E, SP-EXPORT-E4D-V3-STORAGE-RECOVERY-AND-RUNTIME-HARDENING-154).** S05: 대체 요청 전에 이미 성공한 seek를 가리키는 대체 선언을 순차 완료로 본다(`SUPERSESSION_NOT_EXERCISED`). V3.1처럼 FAULT로 보지 않는다. 요구된 대체는 실제 취소가 관측돼야 충족된다(경우 B·C는 INCOMPLETE). 알 수 없거나 실패했거나 다른 item인 seek 참조, 소급 주장, 자기 참조는 FAULT로 남는다. 종료 뒤 관측 증거(`afterClose`)와 시나리오 체크포인트·부분 실행 판정을 추가했다 | D-044·D-048을 대체하지 않는다. V3.1의 문서화되지 않은 규칙과 승인된 계약 사이의 불일치를 새 런타임 증거 없이 고친 것이다. 계약 [§13](diagnostics/SHARED-PLAYBACK-V3.md#13-v32-런타임-전-수정-2026-11-30-kst-sp-export-e4d-v3-storage-recovery-and-runtime-hardening-154). 오프라인 검증만 했고 커밋하지 않았다. 런타임 검증·제품 수락이 아니다. D-045~D-047의 조건과 한계는 그대로다. [기록](#2026-11-30-저장공간-회수와-v32-런타임-전-보강소유자-승인-sp-export-e4d-v3-storage-recovery-and-runtime-hardening-154) |
 | D-050 | 2026-11-30 | **task 155 REVIEW를 불확실성과 함께 수용하고 제품 Preview 통합 *설계*로 진행(소유자 승인 A·E·F, SP-EXPORT-E4D-V32-CHECKPOINT-AND-PRODUCTION-PREVIEW-DESIGN-157).** A: task 156 권고 A를 승인한다. 남은 REVIEW(encodedDomain/S01 `LATE_CALLBACKS_OBSERVED`, 늦은 render hook 1회)를 해소하려고 출처 조사를 더 하지 않고 통합 설계 단계로 간다. E: `renderTraceComplete` 집계 정의 문제를 DEBUG 기술 부채로 기록하고 수정을 미룬다. F: 실제 PLAY 바이트 dump를 추가하지 않는다. 승인된 SHA-256 비교 계약과 기존 증거를 유지한다 | **task 155 판정은 `V3_REVIEW_REQUIRED` 그대로다.** 늦은 callback이 무해하다고 증명된 것이 아니다. PASS로 바꾸지 않는다. 제품 Preview 경로 검증, 물리 화면 표시 검증, 제품 통합 구현, E4-d 제품 승인, 공개 Spectrum Export 허용을 뜻하지 않는다. F는 통제된 fixture와 기존 진단 비교 계약 범위에 한한다. D-044~D-049의 조건과 한계는 그대로다. [기록](#2026-11-30-task-155156-결과와-review-수용소유자-승인-sp-export-e4d-v32-checkpoint-and-production-preview-design-157) |
+| D-051 | 2026-11-30 | **제품 Preview P1 통합 경계와 범위(소유자 승인 O-1·O-3·O-4·O-6·O-8·O-9·O-10·O-11, SP-EXPORT-E4D-P1-PRODUCTION-PREVIEW-MINIMAL-INTEGRATION-158).** 경계 B2: 엔진 어댑터가 기존 `PlannedComposition`을 받아 base 영상용 대체 video composition을 만든다. `CompositionPlanner`가 계속 정본이다. 기본 경로는 기존 Preview이고, DEBUG 실행 인수로만 명시적으로 적격한 미디어에 P1을 켠다. fallback은 계획·item 생성 때의 선택으로만 한다. 생명주기와 generation 안전성은 필수 구현 요건이다. 공유 렌더링 기능을 Release에서 쓸 수 있는 Engine 코드로 옮기는 것은 렌더링 동등성 보존과 DEBUG 진단 분리를 조건으로 한다. 통제된 fixture를 먼저 쓴다 | **승인된 것은 P1 구현(소스 작성)과 시험 소스뿐이다.** 컴파일·빌드·시험 실행·앱 실행은 별도 승인(O-12). push 없음(O-13). P1 구현은 커밋하지 않는다. O-2(overlay 색 변환식)는 P4 전 비교 뒤, O-5(overlay 이중 구조)는 P4, O-7(Export 어댑터)은 P5로 미룬다. 기본 경로 활성화, 공개 Spectrum Export, 새 미디어 지원, overlay 통합, gate 제거는 승인하지 않는다. D2 조건부, D6 최종 OPEN, D-050까지의 기록은 그대로다. [설계](PREVIEW-INTEGRATION-DESIGN.md) · [기록](#2026-11-30-제품-preview-p1-통합-승인소유자-승인-sp-export-e4d-p1-production-preview-minimal-integration-158) |
 
 ## 2. 제안 (미승인)
 
@@ -2505,3 +2506,40 @@ task 154 기록(위 절)의 "DEBUG 계측(커밋 안 함, 컴파일·실행 안 
   - G0·D-018·D-041~D-049·R-50, Cp13·x59 미해결, D2 조건부, D3 encodedDomain 방향, D6 최종 OPEN
   - 동결 계약(`docs/diagnostics/SHARED-PLAYBACK-V3.md`)과 검증기 내용, 자원 guard 값과 정책
 - **승인하지 않은 것:** 제품 통합 구현, Swift 수정, 새 진단, 컴파일·빌드·실행, 설계 문서 커밋, push, gate 변경.
+
+### 2026-11-30 제품 Preview P1 통합 승인(소유자 승인, SP-EXPORT-E4D-P1-PRODUCTION-PREVIEW-MINIMAL-INTEGRATION-158)
+
+소유자는 task 157 설계 검토 뒤 2026-11-30 KST에 아래를 결정했다. 상세 내용은 [설계 §0](PREVIEW-INTEGRATION-DESIGN.md#0-소유자-승인과-p1-확정-사항-2026-11-30-kst-task-158-d-051)에 있다.
+
+| 항목 | 결정 |
+| --- | --- |
+| O-1 | 경계 B2와 P1 범위 채택 → D-051 |
+| O-2 | overlay 색 변환식(구조 R 대 SharedFrameCore)은 P4 전 실제 비교 뒤로 미룬다 |
+| O-3 | 공유 렌더링 기능을 Release에서 쓸 수 있는 Engine 코드로 옮기는 것을 조건부 승인(렌더링 동등성 보존, DEBUG 진단 분리) |
+| O-4 | 적격성과 기존 경로 fallback은 제한된 내부 P1 범위에서만 |
+| O-5 | overlay 이중 구조는 P4로 미룬다 |
+| O-6 | DEBUG 실행 인수 활성화 플래그. 기본은 기존 Preview |
+| O-7 | Export 어댑터 통합은 P5로 미룬다 |
+| O-8 | 통제된 fixture를 먼저 쓰고, 실제 미디어는 이후 단계에서 확인 |
+| O-9 | 생명주기와 generation 안전성은 P1의 필수 구현 조건 |
+| O-10 | 설계 문서 갱신과 별도 로컬 문서 커밋 |
+| O-11 | P1 구현과 관련 시험 소스 작성만 |
+| O-12 | 컴파일, 빌드, 컴파일이 필요한 시험, 앱 실행은 별도 승인 |
+| O-13 | push 없음 |
+
+- **보완 사항:**
+  - 렌더링 수식을 따로 복제하지 않는다.
+  - 과거 DEBUG 증명 구현과 그 검증 결과를 기준선으로 보존한다.
+  - 렌더링 기능과 진단을 분리한다.
+  - AVFoundation이 모든 늦은 callback을 무해하게 만든다고 가정하지 않는다.
+  - item 안에서 렌더링 경로를 조용히 바꾸지 않는다.
+  - 지원 미디어 범위를 넓히지 않는다.
+  - P1의 Preview/Reader 일치를 제품 Preview/Export parity의 증거로 쓰지 않는다.
+- **구현 전 소스 확인(task 158):** `cancelAllPendingVideoCompositionRequests`의 동기 비우기는 SDK 헤더가 요구하는 framework 계약이다(설계 §0.4). 그래서 없애지 않고, 대기 시간을 줄이는 방식으로 다룬다.
+- **문서로 남는 미해결 항목:** 독립된 Export 수락 gate의 정본 정의는 task 157에서 찾지 못했다. 새로 만들어 넣지 않는다.
+- **바뀌지 않은 것:**
+  - 과거 판정: 145 PASS(프레임 1개), 146 FAIL, 147 V2_INCONCLUSIVE, 149 DIAG149, 151·152 기록과 152 mutation 정정, 154의 209/28/17, 155 V3_REVIEW_REQUIRED, 156 권고 A, D-050
+  - S2B legacy C7 FAIL, E4-d production NO-GO, 공개 Spectrum Export 차단
+  - G0·D-018·D-041~D-050·R-50, Cp13·x59 미해결, D2 조건부, D3 encodedDomain 방향, D6 최종 OPEN, 실제 overlay 통합 미검증
+  - 동결 V3.2 계약과 검증기, DEBUG 증명 소스, 자원 guard
+- **승인하지 않은 것:** 컴파일·typecheck, 빌드, 시험 실행, 앱 실행, P1 구현 커밋, push, 기본 경로 활성화, overlay·Export 통합, gate 변경.
