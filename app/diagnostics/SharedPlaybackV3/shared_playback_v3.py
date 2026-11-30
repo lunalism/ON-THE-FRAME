@@ -1,6 +1,8 @@
 """shared-playback-v3 offline validator (SP-EXPORT-E4D-SHARED-PLAYBACK-V3-OFFLINE-VALIDATOR-151; v3.1 owner-approved
 clarifications SP-EXPORT-E4D-SHARED-PLAYBACK-V3-FINALIZATION-AND-RUNTIME-PREP-152: start-frame carry-forward conditions,
-END_BOUNDARY_UNRESOLVED, host-clock regression as evidence integrity).
+END_BOUNDARY_UNRESOLVED, host-clock regression as evidence integrity; v3.2 pre-runtime corrections
+SP-EXPORT-E4D-V3-STORAGE-RECOVERY-AND-RUNTIME-HARDENING-154: S05 sequential-supersession consistency, required supersession
+must be exercised, after-close observation evidence).
 
 Classifies RECORDED playback acquisition evidence under the owner-approved shared-playback-v3 contract
 (docs/diagnostics/SHARED-PLAYBACK-V3.md). Python standard library only. Deterministic. Independent of AVFoundation,
@@ -15,7 +17,7 @@ Structure: (1) input validation  (2) exact rational time  (3) lifecycle segmenta
 import json, math
 from fractions import Fraction
 
-VERSION = "shared-playback-v3.1"
+VERSION = "shared-playback-v3.2"
 SCHEMA = "shared-playback-v3-evidence/1"
 
 # ---------------------------------------------------------------------------------------------------------------- (1) input
@@ -29,7 +31,8 @@ EVENT_KINDS = {"seekRequested", "seekCompleted", "playCommand", "pauseCommand", 
 INVALIDATION_REASONS = {"itemReplaced", "mediaChanged", "edit", "renderConfigChanged", "other"}
 # v3.1 per-context requirement overrides (declared in the evidence before evaluation; see contract §12.7)
 REQUIREMENT_KEYS = {"fullPlayback", "completionRequired", "paritySamplePlan", "terminalAcquisitionLimit", "pausedSeekTargetRequired", "backwardSeekRequired",
-                    "restartRequired", "requiredPlayTransitions", "supersessionRequired", "seekParityTargets"}
+                    "restartRequired", "requiredPlayTransitions", "supersessionRequired", "seekParityTargets",
+                    "afterCloseRequired"}                              # v3.2
 PLAY_TRANSITIONS = {"afterPausedSeek", "resume", "seekWhilePlaying"}
 ACQ_MANDATORY = ["requested", "returned", "hasNew", "sid", "frameCode", "format", "width", "height", "attachments", "roiHash", "rois"]
 
@@ -136,7 +139,7 @@ class Scope:
         self.mandatory_parity = list(self.parity_plan)   # full-playback mandatory set (scope level)
         self.full_playback = True
         self.backward_seek_required = False
-        self.restart_required = self.supersession_required = False
+        self.restart_required = self.supersession_required = self.after_close_required = False
         self.required_transitions, self.seek_parity_targets = [], []
     def for_context(self, req):
         """Effective scope for one context. Requirement overrides are predeclared evidence fields; a fullPlayback context
@@ -155,7 +158,8 @@ class Scope:
             if not isinstance(e.parity_plan, list) or not all(_is_int(k) and 0 <= k < self.grid.count for k in e.parity_plan):
                 raise InputError("requirements.paritySamplePlan must list frame indices inside the item")
         for key, attr in (("completionRequired", "completion_required"), ("pausedSeekTargetRequired", "paused_target_required"), ("backwardSeekRequired", "backward_seek_required"),
-                          ("restartRequired", "restart_required"), ("supersessionRequired", "supersession_required")):
+                          ("restartRequired", "restart_required"), ("supersessionRequired", "supersession_required"),
+                          ("afterCloseRequired", "after_close_required")):
             if key in req:
                 if not isinstance(req[key], bool):
                     raise InputError(f"requirements.{key} must be boolean")
@@ -208,6 +212,7 @@ def segment(records, scope, F):
     cur = Segment("IDLE", opened_seq=None); segs.append(cur)
     playing = ended = False
     pending, superseded, superseding, completed_ok, targets = {}, {}, {}, {}, {}
+    seek_item, last_completed = {}, None          # v3.2: item of each seek; seek completed with no lifecycle event since
     pause_pos, end_info, terminal_rate0 = None, None, False
     def open_seg(kind, **kw):
         nonlocal cur
@@ -235,12 +240,28 @@ def segment(records, scope, F):
                                             "direction": direction, "whilePlaying": playing})
             sid_ = r.get("supersedes")
             if sid_ is not None:
-                if sid_ not in pending:
-                    F.add("C", "FAULT", "UNEXPECTED_LIFECYCLE_EVENT", f"seek {r['id']} supersedes {sid_}, which is not pending", [seq])
-                else:
+                # v3.2 (task 154, pre-runtime correction): the replacement relationship is classified from the recorded order only.
+                if sid_ == r["id"]:
+                    F.add("C", "FAULT", "INVALID_SUPERSESSION_REFERENCE", f"seek {r['id']} declares itself as superseded", [seq])
+                elif sid_ in targets and seek_item.get(sid_) != r.get("itemId"):
+                    F.add("C", "FAULT", "INVALID_SUPERSESSION_REFERENCE", f"seek {r['id']} supersedes {sid_} of another item ({seek_item.get(sid_)!r} vs {r.get('itemId')!r})", [seq])
+                elif sid_ in pending:                                       # overlapping requests (cases A and B)
                     superseded[sid_] = r["id"]; superseding[r["id"]] = sid_
+                elif completed_ok.get(sid_) is True and last_completed == sid_:
+                    # case C: the referenced seek already finished successfully, immediately before this request (no other
+                    # lifecycle event in between). Valid sequential completion; cancellation was not exercised.
+                    F.add("C", "OK", "SUPERSESSION_NOT_EXERCISED", f"seek {r['id']} declared as replacement for {sid_}, which had already completed "
+                          f"successfully before this request (sequential completion; cancellation not observed)", [seq])
+                    facts["supersessions"].append({"superseded": sid_, "by": r["id"], "cancellationObserved": False, "sequential": True})
+                elif completed_ok.get(sid_) is True:
+                    F.add("C", "FAULT", "INVALID_SUPERSESSION_REFERENCE", f"seek {r['id']} claims to supersede {sid_}, completed before other lifecycle events (retrospective claim)", [seq])
+                elif completed_ok.get(sid_) is False:
+                    F.add("C", "FAULT", "INVALID_SUPERSESSION_REFERENCE", f"seek {r['id']} supersedes {sid_}, which had already failed (finished=false)", [seq])
+                else:
+                    F.add("C", "FAULT", "UNEXPECTED_LIFECYCLE_EVENT", f"seek {r['id']} supersedes unknown seek {sid_}", [seq])
             if r["id"] in pending or r["id"] in completed_ok:
                 raise InputError(f"seek id {r['id']} reused")
+            seek_item[r["id"]] = r.get("itemId"); last_completed = None
             pending[r["id"]] = tgt; targets[r["id"]] = tgt
             close("seek"); ended = False
             open_seg("TRANSIENT", transition="seekRequested", target=tgt, opened_seq=seq)
@@ -250,6 +271,7 @@ def segment(records, scope, F):
                 F.add("C", "FAULT", "UNEXPECTED_LIFECYCLE_EVENT", f"seek completion for {sid_} without a pending request", [seq]); continue
             tgt = pending.pop(sid_); fin = r["finished"]
             completed_ok[sid_] = fin
+            last_completed = sid_ if fin else None
             if not fin:
                 if sid_ in superseded:
                     F.add("C", "OK", "SEEK_SUPERSEDED_AS_INTENDED", f"seek {sid_} finished=false, superseded by {superseded[sid_]} (declared intent)", [seq])
@@ -276,6 +298,7 @@ def segment(records, scope, F):
                     sg = open_seg("PAUSED_SEEK", transition=f"seekCompleted({sid_})", target=tgt, opened_seq=seq)
                 sg.start_pos = tgt
         elif k == "playCommand":
+            last_completed = None
             if playing:
                 F.add("C", "FAULT", "UNEXPECTED_LIFECYCLE_EVENT", "play command while already playing", [seq]); continue
             if ended:
@@ -292,11 +315,13 @@ def segment(records, scope, F):
             close("play"); sg = open_seg("PLAY", start=start, transition=why, opened_seq=seq)
             sg.start_pos = pos; sg.category = {"play after paused seek": "afterPausedSeek", "resume after pause": "resume"}.get(why)
         elif k == "pauseCommand":
+            last_completed = None
             if playing:
                 playing = False; close("pause")
                 pause_pos = r.get("_itemTime")
                 open_seg("PAUSED", transition="pause", opened_seq=seq).start_pos = pause_pos
         elif k == "endOfItem":
+            last_completed = None
             if not playing or pending:
                 F.add("C", "FAULT", "UNEXPECTED_LIFECYCLE_EVENT", "end-of-item notification while not playing", [seq]); continue
             end_info = {"seq": seq, "itemTime": r.get("_itemTime")}
@@ -309,6 +334,7 @@ def segment(records, scope, F):
         elif k == "pausedTargetWaitEnd":
             cur.wait_end = True
         elif k == "contextInvalidated":
+            last_completed = None
             # v3.1: item replacement / media change / edit / render-configuration change. Ends the current segment; the position
             # after it is unknown until a seek, and no frame acquired before it can be carried forward.
             playing = False; ended = False; close("contextInvalidated")
@@ -457,6 +483,7 @@ def evaluate_context(ctx, scope, base_dir=None):
     for w in windows:
         F.add("B", "INCOMPLETE", "TRACE_INTEGRITY", f"host clock not monotonic in seq order over seq {w['seqRange'][0]}..{w['seqRange'][1]} "
               "(evidence-integrity issue; not proof of a playback timestamp regression)", span=w["seqRange"])
+    _evaluate_after_close(trace, records, scope, F)
     timed = [r for r in records if r.get("t") is not None]
     if len(timed) != len(records):
         F.add("B", "INCOMPLETE", "INSUFFICIENT_EVIDENCE", f"{len(records) - len(timed)} records without host time")
@@ -568,8 +595,10 @@ def evaluate_context(ctx, scope, base_dir=None):
         for cat in set(scope.required_transitions):
             if have.count(cat) < scope.required_transitions.count(cat):
                 F.add("C", "INCOMPLETE", "SCENARIO_PRECONDITION_NOT_MET", f"required PLAY transition '{cat}' x{scope.required_transitions.count(cat)}, observed x{have.count(cat)}")
-    if scope.supersession_required and not completion["supersessions"]:
-        F.add("C", "INCOMPLETE", "SCENARIO_PRECONDITION_NOT_MET", "declared seek supersession required: no resolved superseded seek recorded")
+    if scope.supersession_required and not any(x["cancellationObserved"] for x in completion["supersessions"]):
+        # v3.2: cases B and C (cancellation not observed) never satisfy a required supersession scenario
+        F.add("C", "INCOMPLETE", "SCENARIO_PRECONDITION_NOT_MET", "required seek supersession not exercised: no declared superseded seek finished=false"
+              + (f" ({len(completion['supersessions'])} declared replacement(s) without observed cancellation)" if completion["supersessions"] else ""))
     if scope.seek_parity_targets:
         got = set()
         for sp in ctx.get("seekParity", []):
@@ -604,6 +633,37 @@ def evaluate_context(ctx, scope, base_dir=None):
                           "effectiveCoveredFrames": sum(v["effectiveCovered"] for v in coverage.values())},
                "carryForward": carry, "hostClock": {"monotonic": not windows, "windows": windows},
                "seekDirections": completion["seekDirections"], "supersessions": completion["supersessions"]}
+
+def _evaluate_after_close(trace, records, scope, F):
+    """v3.2 after-close observation (recorder closed -> observers/output torn down -> bounded window -> final snapshot).
+    lateCallbackCount counts callbacks that reached the closed recorder inside the declared window; they are not stored.
+    Zero means none was OBSERVED within the window, never that none could arrive later. A count alone is not a playback fault."""
+    ac = trace.get("afterClose")
+    if ac is None:
+        if scope.after_close_required:
+            F.add("B", "INCOMPLETE", "AFTER_CLOSE_OBSERVATION_MISSING", "no after-close observation metadata")
+        return
+    need = {"windowSeconds": (int, float), "closeSeq": int, "closeT": (int, float), "observersRemoved": bool, "finalSnapshotSeq": int,
+            "finalSnapshotT": (int, float), "lateCallbackCount": int, "lateByKind": dict, "finalized": bool}
+    if not isinstance(ac, dict):
+        raise InputError("trace.afterClose must be an object")
+    for k, ty in need.items():
+        v = ac.get(k)
+        if v is None or isinstance(v, bool) != (ty is bool) or not isinstance(v, ty):
+            raise InputError(f"trace.afterClose.{k} missing or of the wrong type")
+    if not all(math.isfinite(ac[k]) for k in ("windowSeconds", "closeT", "finalSnapshotT")) or ac["windowSeconds"] <= 0 or ac["lateCallbackCount"] < 0:
+        raise InputError("trace.afterClose numeric fields out of range")
+    if not all(isinstance(k, str) and _is_int(v) and v >= 0 for k, v in ac["lateByKind"].items()) or sum(ac["lateByKind"].values()) != ac["lateCallbackCount"]:
+        raise InputError("trace.afterClose.lateByKind must be counts summing to lateCallbackCount")
+    late_stored = [r["seq"] for r in records if r["seq"] >= ac["closeSeq"]]
+    if ac["finalSnapshotSeq"] < ac["closeSeq"] or ac["finalSnapshotT"] < ac["closeT"] or late_stored:
+        F.add("B", "INCOMPLETE", "AFTER_CLOSE_INCONSISTENT", f"after-close metadata inconsistent with the stored records (stored at/after closeSeq: {late_stored[:5]})", late_stored[:20])
+    elif not ac["finalized"] or not ac["observersRemoved"]:
+        F.add("B", "INCOMPLETE", "AFTER_CLOSE_OBSERVATION_INCOMPLETE", f"after-close observation not finalized (finalized={ac['finalized']}, observersRemoved={ac['observersRemoved']})")
+    elif ac["lateCallbackCount"] > 0:
+        F.add("B", "REVIEW", "LATE_CALLBACKS_OBSERVED", f"{ac['lateCallbackCount']} callback(s) reached the closed recorder within the {ac['windowSeconds']} s window: {ac['lateByKind']} (not stored)")
+    else:
+        F.add("B", "OK", "NO_LATE_CALLBACK_OBSERVED_WITHIN_WINDOW", f"no callback observed within the declared {ac['windowSeconds']} s after-close window; later callbacks are not excluded")
 
 def _carry_forward(si, s, segs, records, scope, ref, byk, windows):
     """v3.1 (5A) start-frame carry-forward. Returns (carried acquisition or None, explicit decision record or None).

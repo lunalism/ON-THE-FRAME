@@ -2,6 +2,10 @@
 
 ## 현행 기능과 검증 경계
 
+**2026-11-30 · 공유 재생 v3.2 DEBUG 런타임 1회와 REVIEW 수용(SP-EXPORT-E4D 155–157, 제품 동작 변경 없음).** task 154 계측을 guarded 빌드 1회(179.74초, 컴파일러 RSS 표본 최대 1236.1 MiB)와 실행 1회(43.26초)로 검증했다. 동결 V3.2 판정은 **`V3_REVIEW_REQUIRED`**다: 13/14 NO_FAULT_OBSERVED, encodedDomain/S01에서 종료 뒤 render callback 1회 REVIEW, FAULT 0. 소유자가 task 156 권고 A를 승인했다(D-050). 불확실성을 유지한 채 제품 Preview 통합 *설계*로 진행하며, 이것은 PASS나 구현 승인이 아니다. `renderTraceComplete` 정의 문제는 DEBUG 기술 부채로 미룬다. v3.2 검증기·문서와 DEBUG 계측은 별도 로컬 커밋 2개다(push 안 함). 바로 아래 task 154 문단의 "계측은 컴파일·실행·커밋 전"은 이 문단으로 대체한다. **S2B legacy C7 FAIL, E4-d NO-GO, 공개 Spectrum Export 비활성.** [기록](DECISIONS.md#2026-11-30-task-155156-결과와-review-수용소유자-승인-sp-export-e4d-v32-checkpoint-and-production-preview-design-157) · [인계](HANDOFF.md)
+
+**2026-11-30 · 저장공간 회수와 공유 재생 계약 v3.2 런타임 전 보강(SP-EXPORT-E4D 154, 제품 동작 변경 없음).** 승인 목록 116개를 정리해 관리 예산을 22.20 → 12.10 GiB로 줄였다. S05 대체 판정의 계약 불일치를 고쳤다(D-049). 종료 뒤 관측과 시나리오 체크포인트를 추가했고, 시험 209개와 mutation 28/28를 통과했다. 계측은 컴파일·실행·커밋 전이다. **S2B legacy C7 FAIL, E4-d NO-GO, 공개 Spectrum Export 비활성.** [계약 §13](diagnostics/SHARED-PLAYBACK-V3.md) · [인계](HANDOFF.md)
+
 **2026-11-30 · 공유 재생 계약 v3.1 정교화와 런타임 준비(SP-EXPORT-E4D 152, 제품 동작 변경 없음).** 소유자가 시작 프레임 이월 조건, `END_BOUNDARY_UNRESOLVED`, host 시각 역행 INCOMPLETE를 승인했다(D-048). 오프라인 검증기 v3.1은 시험 163/163, mutation 16/16을 통과했다. task 146·149 재연은 V3_INCONCLUSIVE로 그대로다. task 149 계측과 task 151·152 오프라인 결과는 각각 로컬 커밋했고 push하지 않았다. 새 DEBUG 런타임 계측은 컴파일·실행·커밋 전이다. **S2B legacy C7 FAIL, E4-d NO-GO, 공개 Spectrum Export 비활성.** [계약 §12](diagnostics/SHARED-PLAYBACK-V3.md) · [인계](HANDOFF.md)
 
 **2026-11-30 · 공유 재생 검증 계약 v3와 오프라인 검증기(SP-EXPORT-E4D 149–151, 제품 동작 변경 없음).** 149 DEBUG 이벤트 추적으로 frame 0 중복의 특성을 밝혔다(DIAG149, 원인은 관측 불가). 150에서 계약을 설계했다. 소유자가 v3(D-044, STALE 허용 오차 0), D2 조건부(D-045), D3 encodedDomain 방향(D-046), D6 잠정 정책(D-047, 최종은 열림)을 승인했다. 151에서 오프라인 검증기를 구현했다(합성 시험 104/104, mutation 9/9). task 146·149 재연은 모두 V3_INCONCLUSIVE다(end-of-item과 재생 Preview/Reader 표본이 없음). 런타임 검증은 별도 승인이 필요하다. **S2B legacy C7 FAIL, E4-d NO-GO, 공개 Spectrum Export 비활성.** [계약](diagnostics/SHARED-PLAYBACK-V3.md) · [인계](HANDOFF.md)

@@ -23,6 +23,8 @@
 >
 > 제품 수락은 없다.
 >
+> **v3.2 런타임 전 수정(소유자 승인 2026-11-30 KST, SP-EXPORT-E4D-V3-STORAGE-RECOVERY-AND-RUNTIME-HARDENING-154):** S05 대체 판정의 계약 불일치를 고쳤고, 요구된 대체가 실제로 일어나지 않으면 INCOMPLETE로 판정하도록 했다. 종료 뒤 관측 증거와 시나리오 체크포인트도 추가했다. 내용은 §13이다. 새 런타임 증거를 보기 전에 한 수정이다.
+>
 > **v3.1 정교화(소유자 승인 2026-11-30 KST, SP-EXPORT-E4D-SHARED-PLAYBACK-V3-FINALIZATION-AND-RUNTIME-PREP-152):** 시작 프레임 이월 조건, `END_BOUNDARY_UNRESOLVED`, host 시각 역행 분류. 내용은 §12, 런타임 시나리오 계획은 §12.8이다. §1–§11의 원문은 task 151 기록으로 그대로 두고, 바뀐 해석은 §12에 적는다.
 
 ## 1. 범위와 가정
@@ -419,3 +421,108 @@ python3 -I -B app/diagnostics/SharedPlaybackV3/replay.py --task146 <146 dir> --t
   - Preview와 Reader가 같은 정의를 쓴다. task 149 `hashes(full:)`, `dumpPlanes`와 같다.
 - S07은 Preview와 Reader 덤프 파일을 직접 바이트로 비교한다(`BYTES_EQUAL_DIRECT`).
 - 부분 시나리오는 방문하지 않은 프레임을 요구하지 않는다. 그래도 전체 재생의 필수 표본 집합은 약해지지 않는다.
+
+## 13. v3.2 런타임 전 수정 (2026-11-30 KST, SP-EXPORT-E4D-V3-STORAGE-RECOVERY-AND-RUNTIME-HARDENING-154)
+
+새 런타임 증거는 아직 없다. 아래 수정은 모두 이미 승인된 계약에 맞추기 위한 것이며, 판정 결과를 보고 규칙을 바꾼 것이 아니다. 기록은 [D-049](../DECISIONS.md#1-확정-결정)이다. V3.1 구현과 동결 기록(커밋 `3c019cf`, `Results/SpExportE4d-RuntimePrep-20261130-01/FROZEN-V3.*`)은 그대로 보존한다.
+
+### 13.1 S05 대체 판정 (근본 원인과 수정)
+
+- **근본 원인:** V3.1 검증기(`shared_playback_v3.py` 238–239행)는 `supersedes`가 pending이 아닌 seek를 가리키면 무조건 `UNEXPECTED_LIFECYCLE_EVENT` FAULT로 판정했다.
+  - 이 규칙은 계약 §3에 없었다.
+  - task 152 지시("첫 seek가 대체보다 먼저 끝날 수 있다. 실제 결과를 기록하라")와도 맞지 않았다.
+  - 이 순서를 다루는 시험도 없었다(task 153에서 확인).
+- **수정한 판정** (기록된 순서로만 판정하고, 순서를 바꾸거나 pending 상태를 만들어 내지 않는다):
+
+  | 경우 | 순서 | 결과 |
+  | --- | --- | --- |
+  | A 실제 대체 | A 요청 → B 요청(대체 선언) → A `finished=false` → B 성공 | `SEEK_SUPERSEDED_AS_INTENDED`(OK), 취소 관측됨 |
+  | B 겹친 요청, 둘 다 성공 | A 요청 → B 요청 → A 성공 → B 성공 | `SUPERSESSION_NOT_EXERCISED`(OK), 취소 관측 안 됨 |
+  | C 대체 요청 전에 A 완료 | A 요청 → A 성공 → B 요청(A 대체 선언) → B 성공 | `SUPERSESSION_NOT_EXERCISED`(OK), 순차 완료(`sequential: true`) |
+
+- C는 A의 성공 완료와 B 요청 사이에 다른 생명주기 이벤트(재생·일시정지·end-of-item·맥락 무효화·다른 seek)가 없을 때만 인정한다.
+- **계속 FAULT인 경우:**
+  - 알 수 없는 seek 참조(`UNEXPECTED_LIFECYCLE_EVENT`)
+  - 자기 자신 참조, 다른 item의 seek 참조, 이미 실패한 seek 참조, 다른 이벤트가 끼인 뒤의 소급 대체 주장(`INVALID_SUPERSESSION_REFERENCE`)
+  - 선언 없는 `finished=false`
+  - 대체한 seek의 실패
+  - 중복 완료 callback
+  - 잘못된 최종 대상
+- 다른 시나리오로 표시된 레코드는 계속 제외된다(`SCENARIO_ISOLATION`). 그래서 그 seek를 참조하면 알 수 없는 참조로 FAULT다.
+- 완료 callback이 없으면 계속 INCOMPLETE다.
+- **요구된 대체(S05 `supersessionRequired`)는 실제 취소(경우 A)가 있어야만 충족된다.**
+  - 경우 B·C는 `SCENARIO_PRECONDITION_NOT_MET`(C INCOMPLETE)이고 종합 판정은 V3_INCONCLUSIVE다.
+  - 독립적으로 증명된 FAULT는 기존 우선순위대로 판정을 정한다.
+  - V3.1은 경우 B를 요구 충족으로 잘못 셌다(그 순서를 다루는 시험이 없었다). v3.2에서 고쳤다.
+
+### 13.2 종료 뒤 관측 (`trace.afterClose`, 시나리오 요구 `afterCloseRequired`)
+
+- **단계:**
+  1. 활성 기록
+  2. 기록 닫기(`closeSeq`, `closeT`)
+  3. observer 해제와 item 분리(`observersRemoved`, `observersRemovedSeq`)
+  4. 제한된 관측 창(`windowSeconds`, 하네스 0.5초, 획득 루프 밖)
+  5. 최종 스냅샷(`finalSnapshotSeq`, `finalSnapshotT`, `finalized`)
+- **레코드 처리:**
+  - `closeSeq`보다 먼저 seq를 받은 레코드는 활성 기록 중에 관측된 것이므로 늦게 append되어도 저장한다.
+  - `closeSeq` 뒤에 seq를 받은 레코드는 늦은 callback으로, 종류별로 세기만 하고 저장하지 않는다(`lateCallbackCount`, `lateByKind`).
+- **0의 의미:** 창 안에서 관측되지 않았다는 뜻일 뿐이며, 나중에 올 수 없다는 증명이 아니다. 최종 스냅샷 뒤의 callback은 보고되지 않는다.
+- **판정:**
+
+  | 상황 | 판정 |
+  | --- | --- |
+  | 메타데이터 없음(요구될 때) | `AFTER_CLOSE_OBSERVATION_MISSING` B INCOMPLETE |
+  | 완료되지 않음 | `AFTER_CLOSE_OBSERVATION_INCOMPLETE` B INCOMPLETE |
+  | `closeSeq` 이후 seq가 저장됨 | `AFTER_CLOSE_INCONSISTENT` B INCOMPLETE |
+  | 늦은 callback 있음 | `LATE_CALLBACKS_OBSERVED` B REVIEW (그 자체로 재생 결함이 아님) |
+  | 없음 | `NO_LATE_CALLBACK_OBSERVED_WITHIN_WINDOW` OK (창 길이를 함께 적음) |
+  | 형식 오류 | `V3_INPUT_INVALID` |
+
+- 과거 증거(146·149)에는 이 요구가 적용되지 않는다.
+
+### 13.3 시나리오 체크포인트와 부분 실행
+
+- **앱이 쓰는 파일**(시나리오가 끝날 때마다, 다음 시나리오를 시작하기 전에):
+  - `checkpoints/<mode>-<Sxx>.json` (schema `shared-playback-v3-checkpoint/1`): runId, 범위, 맥락 전체(원시 이벤트·획득·poll·비교·trace 완전성·종료 뒤 관측·요구), 상태(`completed`/`incomplete`).
+    - `<name>.tmp`에 쓰고 fsync한 뒤 hard link로 확정한다. 이미 있으면 실패하고 덮어쓰지 않는다.
+  - `run-index.json` (`.../run-index/1`): 기대 id 14개, 저장된 체크포인트(SHA-256·상태), 실패. 임시 파일과 rename으로 교체한다.
+  - **체크포인트 저장에 실패하면** 실패를 기록하고 실행을 멈춘다.
+- **실행 끝:**
+  - 집계 증거를 새 파일로 쓴다.
+  - 14개가 모두 저장되고 집계 파일도 써진 경우에만 앱이 `run-complete.json`을 쓴다. 이 파일은 index와 집계 파일의 SHA-256을 담는다.
+  - 래퍼는 `run-outcome.json`(종료·timeout·guard 중지)만 쓰며, 완료 표식을 만들지 않는다.
+- **구동기 `validate_runtime.py --run-dir`:**
+  - 완료 표식이 index와 집계 파일을 인증할 때만 집계 파일을 쓴다.
+  - 그렇지 않으면 index로 인증된 체크포인트만 복구하고 **PARTIAL**로 보고한다.
+    - 부분 실행은 V3_NO_FAULT_OBSERVED나 REVIEW가 될 수 없고 V3_INCONCLUSIVE가 하한이다.
+    - 복구한 시나리오에서 증명된 FAULT는 유지한다.
+    - 빠진 시나리오·불완전 상태·실패 기록·무시한 임시 파일을 모두 나열한다.
+  - index에 오른 증거의 무결성 오류는 재생 결함이 아니라 `V3_INPUT_INVALID`(RUN_EVIDENCE_INTEGRITY)다. 해당 오류: hash 불일치(잘림·변경), 스키마·runId·mode·render context·id 불일치, 중복.
+- **한계:** 디렉터리 항목은 fsync하지 않는다. 그래서 전원 손실 때 마지막 link나 rename이 남는다는 보장은 없다.
+
+### 13.4 동결 런타임 계획 변경
+
+- 모든 시나리오 요구에 `afterCloseRequired: true`를 추가했다.
+- 나머지 요구(§12.8)와 전체 재생 표본 0, 15, 29, 30, 45, 59, 60, 89는 그대로다.
+- S06의 재생 중 seek 뒤 이전 버퍼에 대한 판정(§11 열린 질문 4)은 바꾸지 않았다.
+
+### 13.5 오프라인 검증 (2026-11-30, task 154)
+
+- **결과 폴더:** `Results/SpExportE4d-Hardening-T154-01/`
+- **합성 시험: 209개 실행, 모두 통과.** 기존 163개에 추가한 범주:
+
+  | 범주 | 시험 수 |
+  | --- | --- |
+  | S05 일관성 | 20 |
+  | 종료 뒤 관측 | 7 |
+  | 체크포인트·부분 실행 | 19 |
+
+  - 기존 기대값은 바꾸지 않았다.
+  - 구동기 시험용 합성 증거 생성기(`runtime_evidence`)에는 v3.2 계획에 따라 `afterClose`를 넣었다.
+- **mutation 점검 28/28 탐지, 무효 0.**
+  - 새 하네스는 변형하지 않은 사본이 같은 환경에서 먼저 통과해야 하고, 시험이 실제로 실행된 경우만 탐지로 센다.
+- **정정(task 152 기록):**
+  - task 152의 최종 `mutation-check.log`(16/16)는 무효였다. mutant 폴더에 `validate_runtime.py`가 복사되지 않아, 모든 mutant가 시험 실행 전에 import 오류로 "탐지"로 기록됐다.
+  - 그 기록은 그대로 보존한다.
+  - task 154에서 커밋 `3c019cf`의 V3.1 소스로 같은 16개를 올바른 하네스로 다시 돌렸고, 16/16 탐지(무효 0)로 확인했다(`mutation-v31-recheck.log`).
+- **과거 재연:** task 146·149 모두 V3_INCONCLUSIVE다. finding, 영역, 개수, 반복, seek 비교, 증거 파일이 V3.1 재연과 같다.

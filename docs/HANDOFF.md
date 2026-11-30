@@ -1,5 +1,33 @@
 # 인계 요약 — ON THE FRAME
 
+## 2026-11-30 현행 인계 · SP-EXPORT-E4D 155–157 (V3.2 런타임 1회, REVIEW 수용, 체크포인트, 제품 Preview 통합 설계)
+
+아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다. 아래 task 154 절의 "기준"과 "다음" 행은 이 절로 대체한다(그 절은 작성 당시에는 맞았다).
+
+| 항목 | 기록 |
+| --- | --- |
+| 기준 | `feature/spectrum-effects`. 작업 시작 시 HEAD `3c019cf`, 원격 `795ebaf`. task 157에서 별도 로컬 커밋 2개를 만든다: A(v3.2 검증기·시험·문서, 이 문서 포함), B(DEBUG 계측 `SharedPlaybackProofSelfTest.swift`, 소스 SHA-256 `fe53a6c4…`). push 안 함. |
+| 155 실행 | guarded DEBUG 빌드 1회 성공(179.74초, 컴파일러 RSS 표본 최대 1236.1 MiB / 한도 1280 MiB). 실행 1회(43.26초, 앱 트리 RSS 표본 최대 274 MiB). 체크포인트 14/14. 결과는 `Results/SpExportE4d-RuntimeV32-T155-01/`에 있다. |
+| 155 판정 | **`V3_REVIEW_REQUIRED`(유지).** NO_FAULT_OBSERVED 13/14. REVIEW 1건(encodedDomain/S01 `LATE_CALLBACKS_OBSERVED`, render 1회). FAULT·INCOMPLETE·INPUT_INVALID 0. 실제 PLAY 표본 16/16은 기록된 SHA-256이 같고(직접 바이트 비교 아님), 정지 seek 10/10은 직접 바이트가 같다. |
+| 156 검토 | 늦은 render의 요청 번호와 인과는 관측할 수 없다. 해당 시나리오의 닫힌 기록기에만 세어졌고, 늦은 획득·poll은 0이다. 재생 결함, 화소 결함, 다른 시나리오 오염, teardown 결함은 확립되지 않았다. [기록](DECISIONS.md#2026-11-30-task-155156-결과와-review-수용소유자-승인-sp-export-e4d-v32-checkpoint-and-production-preview-design-157) |
+| 승인(D-050) | 권고 A: 불확실성을 유지한 채 제품 Preview 통합 *설계*로 진행한다. 무해하다는 증명이나 PASS가 아니며, 구현 승인도 아니다. PLAY 바이트 dump는 추가하지 않는다. |
+| DEBUG 기술 부채 | `renderTraceComplete`가 hook 호출 수(렌더 후 취소 포함)와 finished 수를 비교해 거짓 "불완전"이 나온다(encodedDomain S01·S03·S04). 수정은 다음 승인된 계측 작업으로 미룬다. 앞 절의 `capturePreEncoderROI`·불필요한 `try` 항목도 그대로다(이번 빌드의 `try` 경고 위치는 59·737행). |
+| 다음 | 제품 Preview 통합 설계 문서(task 157, 커밋 안 함, 소유자 검토 대기). 구현·빌드·실행은 각각 별도 승인. 앞으로 guarded 빌드 전에도 컴파일러·색인 프로세스 사전 점검이 필요하다. |
+| 판단 | 과거 판정 유지. legacy C7 **FAIL**, E4-d **NO-GO**, 공개 Spectrum Export 차단, Cp13·x59 미해결, D2 조건부, D6 최종 OPEN, 실제 overlay 통합 미검증. |
+
+## 2026-11-30 현행 인계 · SP-EXPORT-E4D-V3-STORAGE-RECOVERY-AND-RUNTIME-HARDENING-154 (저장공간 회수, v3.2 런타임 전 보강)
+
+아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다.
+
+| 항목 | 기록 |
+| --- | --- |
+| 기준 | `feature/spectrum-effects` @ `3c019cf`. 원격 `795ebaf`보다 4커밋 앞서 있고 push 안 함. v3.2 검증기·문서와 DEBUG 계측은 커밋하지 않은 변경이다. |
+| 저장공간 | 승인 목록 116개를 삭제했다(건너뜀 0). 관리 예산 22.20 → 12.10 GiB, 외부 볼륨 여유 +9.73 GiB(관측). 결과는 `Results/SpExportE4d-Hardening-T154-01/`에 있다. |
+| v3.2 | S05 순차 완료 판정, 요구된 대체는 실제 취소가 있어야 충족, 종료 뒤 관측, 체크포인트·부분 실행([계약 §13](diagnostics/SHARED-PLAYBACK-V3.md), D-049). 시험 209개, mutation 28/28. 재연은 V3.1과 같다. 동결 후보는 `FROZEN-V3.2.*`(커밋 안 됨)이다. |
+| 정정 | task 152 최종 mutation 기록은 import 오류로 무효였다. V3.1을 다시 점검한 결과는 16/16이다. |
+| 다음 | 빌드 전에 편집기 색인(sourcekit-lsp·SourceKitService)을 멈춰야 한다. 빌드 1회와 실행 1회는 각각 별도 승인이 필요하다. 계측은 +651줄이라 컴파일러 RSS 위험이 크다. |
+| 판단 | 과거 판정 유지. legacy C7 **FAIL**, E4-d **NO-GO**, 공개 Spectrum Export 차단, Cp13·x59 미해결. |
+
 ## 2026-11-30 현행 인계 · SP-EXPORT-E4D-SHARED-PLAYBACK-V3-FINALIZATION-AND-RUNTIME-PREP-152 (v3.1 정교화, 로컬 체크포인트, 런타임 준비)
 
 아래는 이 문서를 작성한 시점의 기록이다. 다음 작업에서는 [Git 사전 확인](AGENT-WORKFLOW.md#git-사전-확인)으로 실제 상태를 다시 조회한다.

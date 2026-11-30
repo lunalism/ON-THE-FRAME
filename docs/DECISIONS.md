@@ -107,6 +107,8 @@
 | D-046 | 2026-11-30 | **D3 제품 방향: encodedDomain(인코딩 영역) 합성.** 기존 자막·Spectrum의 의도된 모습을 가능한 한 유지한다. linearLight는 DEBUG 실험 경로로 남긴다. 사용자가 고르는 합성 모드는 만들지 않는다. 원본 색 정규화와 overlay 합성 영역은 개념상 분리한다 | SharedFrameCore 실험은 실제 제품 자막·Spectrum 통합의 정확성을 증명하지 않는다. 향후 실제 overlay 통합 검증이 필요하다. 제품 합성 변경은 승인하지 않는다 |
 | D-047 | 2026-11-30 | **D6 잠정 안전 정책만 승인.** 현재 실험 증명 범위에서 보수적 거부를 유지한다. 없거나 모호한 원본 색 정보를 추측하지 않는다. 원본과 프로젝트 데이터를 보존하고, 지원하지 않는 원본을 조용히 다르게 해석하지 않는다 | **최종 제품 미디어 호환성은 열림.** 조사 범주(표기 없음, 모호한 메타데이터, full range, 실제 미지원)를 따로 둔다. 표기 없음과 full range를 영구 미지원 형식으로 선언하지 않는다. 확정 전에 전용 fixture와 호환성 평가가 필요하다. 원래 D6 선택지 목록은 task 150에서 찾지 못했으며, 역사적 사실로 재구성하지 않는다 |
 | D-048 | 2026-11-30 | **shared-playback-v3.1 계약 정교화(소유자 승인 A·B·C, SP-EXPORT-E4D-SHARED-PLAYBACK-V3-FINALIZATION-AND-RUNTIME-PREP-152).** A: 시작 프레임 이월을 8개 조건이 모두 성립할 때만 인정한다. 이월한 프레임은 실제 PLAY 획득이나 재생 표본이 아니다. B: 일반 활성 PLAY의 STALE·AHEAD는 허용 오차 0으로 유지한다. 마지막 프레임을 요청 ≥ item 길이로 받았고 end-of-item 전인 좁은 경우만 `END_BOUNDARY_UNRESOLVED`(INCOMPLETE)이며, 자동으로 해소하지 않는다. C: host 시각 역행은 증거 무결성 문제(INCOMPLETE)다. 창 안의 순서 의존 결함은 증명되지 않은 것으로 낮추고, 독립 결함은 FAULT를 유지한다 | D-044를 대체하지 않고 해석을 구체화한다. 계약 [§12](diagnostics/SHARED-PLAYBACK-V3.md#12-v31-소유자-승인-정교화-2026-11-30-kst-sp-export-e4d-shared-playback-v3-finalization-and-runtime-prep-152). 오프라인 검증만 했고 런타임 검증·제품 수락이 아니다. D-045·D-046·D-047의 조건·한계는 그대로다. [기록](#2026-11-30-shared-playback-v31-정교화와-로컬-체크포인트소유자-승인-sp-export-e4d-shared-playback-v3-finalization-and-runtime-prep-152) |
+| D-049 | 2026-11-30 | **shared-playback-v3.2 런타임 전 수정(소유자 승인 B·C·D·E, SP-EXPORT-E4D-V3-STORAGE-RECOVERY-AND-RUNTIME-HARDENING-154).** S05: 대체 요청 전에 이미 성공한 seek를 가리키는 대체 선언을 순차 완료로 본다(`SUPERSESSION_NOT_EXERCISED`). V3.1처럼 FAULT로 보지 않는다. 요구된 대체는 실제 취소가 관측돼야 충족된다(경우 B·C는 INCOMPLETE). 알 수 없거나 실패했거나 다른 item인 seek 참조, 소급 주장, 자기 참조는 FAULT로 남는다. 종료 뒤 관측 증거(`afterClose`)와 시나리오 체크포인트·부분 실행 판정을 추가했다 | D-044·D-048을 대체하지 않는다. V3.1의 문서화되지 않은 규칙과 승인된 계약 사이의 불일치를 새 런타임 증거 없이 고친 것이다. 계약 [§13](diagnostics/SHARED-PLAYBACK-V3.md#13-v32-런타임-전-수정-2026-11-30-kst-sp-export-e4d-v3-storage-recovery-and-runtime-hardening-154). 오프라인 검증만 했고 커밋하지 않았다. 런타임 검증·제품 수락이 아니다. D-045~D-047의 조건과 한계는 그대로다. [기록](#2026-11-30-저장공간-회수와-v32-런타임-전-보강소유자-승인-sp-export-e4d-v3-storage-recovery-and-runtime-hardening-154) |
+| D-050 | 2026-11-30 | **task 155 REVIEW를 불확실성과 함께 수용하고 제품 Preview 통합 *설계*로 진행(소유자 승인 A·E·F, SP-EXPORT-E4D-V32-CHECKPOINT-AND-PRODUCTION-PREVIEW-DESIGN-157).** A: task 156 권고 A를 승인한다. 남은 REVIEW(encodedDomain/S01 `LATE_CALLBACKS_OBSERVED`, 늦은 render hook 1회)를 해소하려고 출처 조사를 더 하지 않고 통합 설계 단계로 간다. E: `renderTraceComplete` 집계 정의 문제를 DEBUG 기술 부채로 기록하고 수정을 미룬다. F: 실제 PLAY 바이트 dump를 추가하지 않는다. 승인된 SHA-256 비교 계약과 기존 증거를 유지한다 | **task 155 판정은 `V3_REVIEW_REQUIRED` 그대로다.** 늦은 callback이 무해하다고 증명된 것이 아니다. PASS로 바꾸지 않는다. 제품 Preview 경로 검증, 물리 화면 표시 검증, 제품 통합 구현, E4-d 제품 승인, 공개 Spectrum Export 허용을 뜻하지 않는다. F는 통제된 fixture와 기존 진단 비교 계약 범위에 한한다. D-044~D-049의 조건과 한계는 그대로다. [기록](#2026-11-30-task-155156-결과와-review-수용소유자-승인-sp-export-e4d-v32-checkpoint-and-production-preview-design-157) |
 
 ## 2. 제안 (미승인)
 
@@ -2392,3 +2394,114 @@ v1.0 최종 수락 전에는 실제 Mac에서의 메모리 누수 점검과 긴 
   - D-045(D2 조건부, 외부 플레이어·메타데이터 검증 필요), D-046(D3 encodedDomain 방향, linearLight는 DEBUG 실험, 실제 overlay 통합 미검증), D-047(D6 잠정 정책만, 최종 호환성 열림)
 - **승인하지 않은 것:** Swift 컴파일·typecheck, 앱 빌드, 런타임 실행, 새 계측 커밋, push, 제품 통합, gate 변경.
 - **열린 질문:** 계약 §11의 4(재생 중 seek 뒤의 이전 버퍼)와 5(S01 재생 표본 frame 0).
+
+### 2026-11-30 저장공간 회수와 v3.2 런타임 전 보강(소유자 승인, SP-EXPORT-E4D-V3-STORAGE-RECOVERY-AND-RUNTIME-HARDENING-154)
+
+소유자는 2026-11-30 KST에 task 153 사전 점검 뒤 아래를 승인했다.
+
+| 항목 | 내용 |
+| --- | --- |
+| A | 정리 목록 A1(1–66번, Results 안의 module-cache)과 A2(67–116번, DerivedData 10개 폴더의 중간 산출물 하위 경로 5종) 삭제. A2의 옛 DWARF 디버그 정보 손실을 수용한다. 서명된 Debug 앱 제품은 보존한다 |
+| B | S05 검증기와 계약의 불일치 수정, 오프라인 검증, 재동결 → D-049 |
+| C | 종료 뒤 callback 집계 수정 |
+| D | 시나리오 단위 원자적 증거 저장 |
+| E | 빌드·실행 스크립트를 새 사본으로 고침(과거 증거 보존) |
+| F·G | guarded DEBUG 빌드와 런타임 실행은 각각 별도 승인 |
+| H | 새 커밋·push 없음 |
+
+- **정리:**
+  - task 153 목록 116개를 번호·그룹·합계로 대조해 인증했다. 목록 SHA-256: `68eb2a4c20412077e93a72f1b8ea76bb83012a17cd0108a7da21f57c31297f98`
+  - 삭제 직전에 경로마다 안전 검사를 두 번 했다: 실제 경로, 심볼릭 링크 없음, 같은 파일 시스템과 마운트 경계 없음, 소유자, 열린 파일 없음, 실행 중 빌드 없음, manifest 의존 없음, 보호 대상 하위 항목 없음.
+  - 결과: **116개 삭제, 건너뜀 0, 실패 0**, 할당 크기 10,587,100 KiB. 기록은 `Results/SpExportE4d-Hardening-T154-01/cleanup-journal.jsonl`(SHA-256 `4efef363c38c8734226982bd4a4e9643ed078ff1eecb2a57137fc0c1e17ff9a6`)이다.
+  - 관리 예산: 22.20 → 12.10 GiB.
+  - 외부 볼륨 여유 공간 증가: 9.73 GiB(관측). 삭제한 할당 크기보다 작은 차이는 APFS 공유·clone과 다른 파일 시스템 활동의 영향으로 본다(추정).
+  - 15 GiB 목표는 달성했다.
+  - 보존 확인: 그룹 B 항목, 사용 중인 색인, `app/.build`·`selftest-work`·실험 산출물, Archives, 증거 manifest(145~152, fixture), 보호 앱 바이너리 39개 hash.
+  - A2의 옛 앱들은 이제 완전한 기호 디버깅이 되지 않는다.
+  - `SpExportE4d-ColorS2BRoot-20261127-01/manifest.sha256`의 실패 1건은 자기 자신의 hash를 목록에 넣은 탓이다. 정리와 무관한 기존 상태이며, 나머지 21개 항목은 일치한다.
+- **v3.2 오프라인:**
+  - 시험 209개 모두 통과, mutation 28/28(무효 0).
+  - task 146·149 재연은 V3_INCONCLUSIVE이고 V3.1과 같다.
+- **task 152 기록 정정:** 최종 mutation 기록 16/16은 import 오류 때문에 무효였다. 기록은 보존한다. V3.1 소스를 올바른 하네스로 다시 점검한 결과는 16/16이다(계약 §13.5).
+- **DEBUG 계측(커밋 안 함, 컴파일·실행 안 함):** 종료 뒤 관측 5단계와 시나리오 체크포인트·run-index·완료 표식을 `SharedPlaybackProofSelfTest.swift`에 추가했다.
+- **스크립트 새 사본:** `Results/SpExportE4d-Hardening-T154-01/scripts/`. 컴파일러·편집기 사전 점검, 빌드 성공·앱 신원 gate, 상대 시간 타이머 기반 300초 마감, 제한된 종료, 실행 결과 기록. 감시 한도와 간격(0.5초)은 그대로다.
+- **바뀌지 않은 것:**
+  - 과거 판정: 145 PASS(프레임 1개), 146 FAIL, 147 V2_INCONCLUSIVE, 149 DIAG149, 151·152 재연 결과
+  - S2B legacy C7 FAIL, E4-d production NO-GO, 공개 Spectrum Export 차단
+  - G0·D-018·D-041~D-048·R-50, Cp13·x59 미해결, D2 조건부, D6 최종 OPEN
+  - 자원 guard 값과 정책
+- **승인하지 않은 것:** 컴파일·typecheck, 빌드, 실행, 커밋·push, 제품 통합.
+
+### 2026-11-30 task 155·156 결과와 REVIEW 수용(소유자 승인, SP-EXPORT-E4D-V32-CHECKPOINT-AND-PRODUCTION-PREVIEW-DESIGN-157)
+
+task 154 기록(위 절)의 "DEBUG 계측(커밋 안 함, 컴파일·실행 안 함)"은 작성 당시에는 맞았다. 그 뒤 task 155에서 계측을 빌드·실행했고, task 157에서 별도 로컬 커밋으로 남긴다. 이 절이 그 현황을 대체한다.
+
+**task 155(소유자 승인: guarded DEBUG 빌드 1회, 조건부 실행 1회, 동결 V3.2 평가).** 결과는 `Results/SpExportE4d-RuntimeV32-T155-01/`에 있다(manifest 119개, SHA-256 `f5f50c34aa727e3fdbf032e34712888f62c1757281da91b7f912f2137e36b52f`).
+
+- **사전 점검:** 소유자가 swift-lsp 플러그인을 끈 뒤 컴파일러·색인 프로세스가 없음을 다시 확인했다. 앞으로의 guarded 빌드에도 이 사전 점검은 계속 필요하다.
+- **빌드:** 1회 성공(exit 0, `** BUILD SUCCEEDED **`, guard 중지 없음), 179.74초.
+  - 컴파일러 RSS 표본 최대 1236.1 MiB(한도 1280 MiB, 남은 폭 43.9 MiB), 트리 RSS 표본 최대 1889.6 MiB, 동시 컴파일러 최대 1.
+  - 표본 간격은 0.5초다. README가 말하는 약 50 ms와 다르며 해결하지 않았다. 표본 사이의 순간 최대값은 보장하지 않는다.
+  - 앱 실행 파일 SHA-256 `820061049c780f25e19e45a2da54205c3db6f1c3a17d600adf76156b558dc328`.
+- **실행:** 1회, 정상 종료, 43.26초. 시간 초과·종료 신호 없음. 앱 트리 RSS 표본 최대 274 MiB. 시나리오 체크포인트 14개와 앱이 쓴 완료 표식이 모두 있다.
+- **동결 V3.2 판정: `V3_REVIEW_REQUIRED`.**
+  - 14개 시나리오 모두 실행했고, 13개가 `V3_NO_FAULT_OBSERVED`다.
+  - REVIEW 1건: encodedDomain/S01 B `LATE_CALLBACKS_OBSERVED`(render 1회).
+  - FAULT 0, INCOMPLETE 0, INPUT_INVALID 0.
+  - 실제 PLAY 표본 16/16은 기록된 SHA-256이 같다(직접 바이트 비교가 아니다). 정지 seek 표본 10/10은 직접 바이트 비교에서 같다.
+  - S05는 두 모드 모두 실제 대체가 일어났다(`finished=false` 관측). S06은 재생 중 뒤로 seek한 뒤 frame 20부터 누락 없이 획득했다. S01은 실제 PLAY에서 frame 0을 획득했다.
+  - 계약 §11의 열린 질문 4·5는 이번 1회 실행에서 관측되지 않았다. 실행이 1회뿐이라 닫지 않는다.
+
+**task 156(읽기 전용 검토).**
+
+| 구분 | 내용 |
+| --- | --- |
+| 관측 | 늦은 callback은 render hook 1회이며, 종류별 개수만 남았다. 약 0.5초 창(close부터 최종 스냅샷까지 0.528초) 안에 해당 시나리오의 닫힌 기록기에 세어졌다. 늦은 획득·poll·이벤트는 0이다. hook 호출 114 = 저장 113 + 늦은 1 |
+| 집계에서 도출 | 늦은 render는 요청 113–116 중 하나다. seq 산술상 item 분리 표시(seq 754) 뒤에 hook에 들어왔다 |
+| 소스가 뒷받침 | 시나리오마다 기록기·로그·compositor가 새로 생기고, hook closure는 자기 기록기만 잡는다. 다른 시나리오로 오염될 경로가 없다. hook은 렌더 뒤, 두 번째 generation 검사 전에 호출된다(`app/Engine/Sources/OnTheFrameEngine/SourceNormalizedComposition.swift`의 `process`) |
+| 추론(미검증) | close 때 compositor 큐에서 진행 중이던 요청이 item 분리 뒤 hook에 들어왔을 수 있다 |
+| 관측 불가 | 늦은 render의 요청 번호·composition 시각·도착 시각, 최종 처리(finished/cancelled), `cancelAllPendingVideoCompositionRequests` 호출 시점, 인과관계 |
+
+**소유자 승인(2026-11-30 KST, task 157) → D-050.**
+
+| 항목 | 내용 |
+| --- | --- |
+| A | task 156 권고 A 승인. task 155 판정과 남은 불확실성을 유지한 채 제품 Preview 통합 설계로 진행한다 |
+| B | HANDOFF·ROADMAP·DECISIONS 갱신 |
+| C | V3.2 검증기·시험·문서 별도 로컬 커밋 |
+| D | 기존 DEBUG 계측 별도 로컬 커밋 |
+| E | `renderTraceComplete` 집계 정의 문제를 기술 부채로 기록하고 수정을 미룬다 |
+| F | 실제 PLAY 바이트 dump를 추가하지 않는다 |
+| G | 읽기 전용 제품 소스 조사와 제품 Preview 통합 설계 문서 작성(커밋 안 함) |
+| H | push 없음 |
+
+**기술 부채(미룸): `renderTraceComplete` 집계 정의.**
+
+- `renderedRecords`는 렌더에 성공한 hook 호출 수다. `finished`는 그 뒤 generation 검사를 통과한 요청 수다. `cancelled`는 렌더 전이나 후에 취소된 요청 수다. 셋은 같은 모집단이 아니다.
+- 렌더에 성공한 요청이 나중에 취소될 수 있으므로, hook 기록 수를 finished 수와 바로 비교하면 render trace가 불완전하다고 잘못 판정될 수 있다.
+- task 155에서 실제로 보고된 값(요청 수는 finished+cancelled+failed에서 도출):
+
+| 시나리오 | 요청 | hook 호출 | finished | cancelled |
+| --- | --- | --- | --- | --- |
+| encodedDomain/S01 | 117 | 114 | 113 | 4 |
+| encodedDomain/S03 | 82 | 82 | 81 | 1 |
+| encodedDomain/S04 | 99 | 96 | 95 | 4 |
+
+- 어느 요청이 렌더 후 취소됐는지는 기록되지 않았다. 요청 단위 대응은 관측할 수 없다. linearLight에서 cancelled가 0인 이유도 관측할 수 없다.
+- task 155에는 누락 획득 frame이 없었으므로, 이 문제는 필수 A–D 판정을 바꾸지 않았다.
+- 수정은 앞으로 승인되는 진단 계측 작업으로 미룬다. 그때는 같은 모집단과 생명주기 경계를 정의해야 한다. 지금은 `SharedPlaybackProofSelfTest.swift`, `SourceNormalizedComposition.swift`, 동결 검증기·계약을 바꾸지 않는다.
+
+**parity 증거의 충분성(F).**
+
+- task 156에서 보존된 S07 dump 10개(각 3,110,400 B)를 Python으로 SHA-256 재계산했고, 앱 기록 hash와 같았다.
+- S01 재생 획득 hash와 S07 dump hash가 frame 3·15·29·31·75에서 같았다(두 모드 모두).
+- 범위는 통제된 fixture와 기존 비교 계약에 한한다. 다음은 확립되지 않았다: 모든 경우의 화소 동등성, 제품 overlay 통합의 정확성, 인코딩된 최종 영상의 동등성, 플레이어 간 색 동등성, 물리 화면 동등성.
+
+**task 152 mutation 기록 정정(유지).** 원래의 16/16 기록은 import할 모듈이 빠져 무효였다. 그 기록은 무효로 남는다. task 154가 커밋된 V3.1을 올바른 하네스로 다시 점검한 결과는 16/16이고, V3.2는 28/28(무효 0)이다. task 154 검증 결과: 오프라인 시험 209/209, mutation 28/28, 합성 스크립트 검사 17/17.
+
+- **바뀌지 않은 것:**
+  - 과거 판정: 145 PASS(프레임 1개), 146 FAIL, 147 V2_INCONCLUSIVE, 149 DIAG149, 151·152 재연 결과, 155 V3_REVIEW_REQUIRED
+  - S2B legacy C7 FAIL, E4-d production NO-GO, 공개 Spectrum Export 차단
+  - G0·D-018·D-041~D-049·R-50, Cp13·x59 미해결, D2 조건부, D3 encodedDomain 방향, D6 최종 OPEN
+  - 동결 계약(`docs/diagnostics/SHARED-PLAYBACK-V3.md`)과 검증기 내용, 자원 guard 값과 정책
+- **승인하지 않은 것:** 제품 통합 구현, Swift 수정, 새 진단, 컴파일·빌드·실행, 설계 문서 커밋, push, gate 변경.
