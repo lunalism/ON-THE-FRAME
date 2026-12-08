@@ -10,7 +10,7 @@ struct ContentView: View {
     @Bindable var layout = EditorLayout.shared
 
     var body: some View {
-        // 편집기 배치(A-012): 위 패널 70% · 타임라인 30%, 위는 목록 20% · 프리뷰 60% · 정보 20%(나눔선 두께 제외).
+        // 편집기 배치(A-012, task 249 UI-01): 위 패널 65% · 타임라인 35%, 위는 목록 15% · 프리뷰 70% · 정보 15%(나눔선 두께 제외).
         // 나눔선을 끌면 비율을 바꾸고 기억한다(EditorLayout). 패널은 최소 크기를 지키고 안에서 스크롤한다.
         GeometryReader { g in
             let sp = layout.split(for: g.size, lanes: store.timeline.lanes)   // 레인이 모두 보이도록 타임라인 자동 높이(LANE-VERTICAL-ZOOM-01)
@@ -257,6 +257,10 @@ struct MediaListView: View {
 
 struct PreviewPane: View {
     @Bindable var store: ProjectStore
+    /// task 249 UI-05: "F 번호 / 전체" (끝 위치면 " 끝"). 시험할 수 있게 순수 함수로 둔다.
+    nonisolated static func frameLabel(playhead: Int, duration: Int) -> String {
+        "F \(playhead) / \(duration)" + (duration > 0 && playhead >= duration ? " 끝" : "")
+    }
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
@@ -290,6 +294,13 @@ struct PreviewPane: View {
                 Button { store.step(1) } label: { Image(systemName: "forward.frame.fill") }.help("다음 프레임(→)")
                 Text("\(store.settings.timecode(store.playhead)) / \(store.settings.timecode(store.durationFrames))")
                     .font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                // task 249 UI-05: 지금 프레임 번호(타임코드는 그대로). 번호는 타임라인 처음 = 0인 재생 헤드 위치(프로젝트 프레임 속도 settings.fps 기준,
+                // 타임코드의 FF와 같은 격자). 오른쪽은 전체 프레임 수(= 끝 위치). 재생 헤드가 끝 위치에 있으면 번호가 전체 수와 같고 "끝"을 붙인다
+                // (끝 위치는 마지막 프레임(전체 − 1) 바로 뒤의 경계다).
+                Text(Self.frameLabel(playhead: store.playhead, duration: store.durationFrames))
+                    .font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                    .help("프레임 번호: 타임라인 처음이 0, 오른쪽은 전체 프레임 수(\(store.settings.fps) fps). 끝 위치에서는 전체 수와 같고 '끝'으로 표시합니다")
+                    .accessibilityLabel("프레임 \(store.playhead), 전체 \(store.durationFrames)")
             }
             .buttonStyle(.borderless)
             .disabled(store.timeline.isEmpty)
@@ -1601,34 +1612,64 @@ struct TransformAdjust: View {
     @State private var scale: Double = 100
     @State private var x: Double = 0
     @State private var y: Double = 0
+    /// task 249 UI-06: 이 칸에서 시작한 끌기 중(프리뷰 끌기와 같은 변형 끌기 — 한 끌기 = 실행 취소 한 단계, Esc = 시작 값)
+    @State private var scrubbing = false
+    static let scaleRange = Double(ClipTransform.scaleMicroRange.lowerBound) / 10_000...Double(ClipTransform.scaleMicroRange.upperBound) / 10_000
+    static let xRange = Double(ClipTransform.offsetXMilliRange.lowerBound) / 1000...Double(ClipTransform.offsetXMilliRange.upperBound) / 1000
+    static let yRange = Double(ClipTransform.offsetYMilliRange.lowerBound) / 1000...Double(ClipTransform.offsetYMilliRange.upperBound) / 1000
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             row("크기") {
-                TextField("크기", value: $scale, format: .number.precision(.fractionLength(0...4)).grouping(.never)).onSubmit(apply)
-                    .accessibilityLabel("크기 퍼센트")
+                field(scale, decimals: 4, range: Self.scaleRange, step: 0.5, ax: "크기 퍼센트", id: "transform.scale") { scale = $0 } make: { ClipTransform(scale: $0 / 100, x: x, y: y) }
                 Text("%").font(.caption)
                 Stepper("", onIncrement: { scale += 5; apply() }, onDecrement: { scale -= 5; apply() }).labelsHidden().accessibilityLabel("크기 5%씩")
             }
             row("X") {
-                TextField("X", value: $x, format: .number.precision(.fractionLength(0...3)).grouping(.never)).onSubmit(apply).accessibilityLabel("가로 위치 픽셀")
+                field(x, decimals: 3, range: Self.xRange, step: 1, ax: "가로 위치 픽셀", id: "transform.x") { x = $0 } make: { ClipTransform(scale: scale / 100, x: $0, y: y) }
                 Text("px").font(.caption)
             }
             row("Y") {
-                TextField("Y", value: $y, format: .number.precision(.fractionLength(0...3)).grouping(.never)).onSubmit(apply).accessibilityLabel("세로 위치 픽셀")
+                field(y, decimals: 3, range: Self.yRange, step: 1, ax: "세로 위치 픽셀", id: "transform.y") { y = $0 } make: { ClipTransform(scale: scale / 100, x: x, y: $0) }
                 Text("px").font(.caption)
             }
             Button("크기·위치 초기화") { store.setTransform(clip.id, nil) }.controlSize(.small).disabled(clip.transform == nil)
-            Text("100%는 화면에 맞춘 원래 크기, X·Y는 화면 가운데에서 옮긴 출력 픽셀입니다. 프리뷰에서 테두리 안을 끌면 옮기고, 모서리를 끌면 비율을 유지해 크기를 바꿉니다.")
+            Text("100%는 화면에 맞춘 원래 크기, X·Y는 화면 가운데에서 옮긴 출력 픽셀입니다. 숫자 칸을 좌우로 끌면 값이 바뀝니다(Option = 미세, Shift = 크게, 끌기 중 Esc = 취소). 프리뷰에서 테두리 안을 끌면 옮기고, 모서리를 끌면 비율을 유지해 크기를 바꿉니다.")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .textFieldStyle(.roundedBorder)
-        .disabled(store.gestureBase != nil)
+        .disabled(store.gestureBase != nil && !scrubbing)
         .onAppear(perform: sync)
-        .onChange(of: clip) { _, _ in sync() }
+        .onChange(of: clip) { _, _ in if !scrubbing { sync() } }
         .onChange(of: store.liveTransform?.transform) { _, _ in sync() }
+        .onChange(of: store.gestureBase == nil) { _, idle in if idle { scrubbing = false; sync() } }   // 끌기가 밖에서 끝나거나 중단되면
     }
     func row<C: View>(_ label: String, @ViewBuilder _ c: () -> C) -> some View {
         HStack(spacing: 4) { Text(label).font(.caption).frame(width: 24, alignment: .leading); c() }
+    }
+    /// 숫자 칸(task 249 UI-06): 입력(Return) = 한 단계 기록(이전과 같음), 가로 끌기 = 프리뷰 변형 끌기와 같은 한 묶음.
+    func field(_ v: Double, decimals: Int, range: ClosedRange<Double>, step: Double, ax: String, id: String,
+               set: @escaping (Double) -> Void, make: @escaping (Double) -> ClipTransform) -> some View {
+        InspectorScrubField(value: v, decimals: decimals, range: range, step: step, axLabel: ax, identifier: id,
+            submit: { set($0); apply() },
+            begin: {
+                guard store.gestureBase == nil, store.timeline.clip(clip.id) != nil else { return false }
+                scrubbing = true
+                store.beginTransformGesture()
+                guard store.gestureBase != nil, scrubbing else {
+                    if store.gestureBase != nil { store.cancelGesture() }   // 시작 중에 중단된 경우 남기지 않는다
+                    scrubbing = false; return false
+                }
+                return true
+            },
+            update: { value in
+                guard scrubbing else { return }
+                // 끌기 시작 값의 다른 두 성분은 그대로(프리뷰 끌기 값 liveTransform이 칸 값을 맞춘다)
+                store.updateTransformGesture(clip.id, make(value).clamped)
+                set(value)
+            },
+            finish: { guard scrubbing else { return }; scrubbing = false; store.commitGesture(); sync() },
+            cancel: { guard scrubbing else { return }; scrubbing = false; store.cancelGesture(); sync() })
+        .frame(minWidth: 60, maxWidth: .infinity)
     }
     func sync() {
         let t = store.liveTransform.flatMap { $0.clip == clip.id ? $0.transform : nil } ?? clip.effectiveTransform

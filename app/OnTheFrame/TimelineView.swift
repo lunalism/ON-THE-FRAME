@@ -33,8 +33,23 @@ struct TimelinePane: View {
                 } label: { Label("레인 추가", systemImage: "plus.rectangle.on.rectangle") }
                     .menuStyle(.borderlessButton).fixedSize().help("새 영상 레인은 맨 위(V 번호 증가), 새 오디오 레인은 맨 아래(A 번호 증가), 새 자막 레인은 모든 영상 레인 위(S 번호 증가)에 추가")
                     .disabled(store.gestureBase != nil)
+                // task 249 UI-04: 재생 중 재생 헤드 따라가기
+                Toggle(isOn: $store.followPlayhead) {
+                    Label("재생 헤드 따라가기", systemImage: "arrow.right.to.line")
+                }
+                .toggleStyle(.button).labelStyle(.iconOnly)
+                .help(store.followPlayhead ? "재생 헤드 따라가기 켜짐: 재생 중 재생 헤드가 보이는 영역을 벗어나면 화면을 옮깁니다. 손으로 스크롤·끌기·확대하면 그 재생 동안 멈춥니다(누르면 끔)"
+                                           : "재생 헤드 따라가기 꺼짐: 재생 중 화면을 옮기지 않습니다(누르면 켬)")
+                .accessibilityLabel(store.followPlayhead ? "재생 헤드 따라가기 켜짐" : "재생 헤드 따라가기 꺼짐")
+                // task 249 UI-02: 가로 확대. 왼쪽 끝 = 타임라인 맞춤(처음부터 끝까지 한 화면), 오른쪽 끝 = 최대 확대
+                Button { store.fitTimeline() } label: { Label("타임라인 맞춤", systemImage: "arrow.left.and.right.square") }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    .help(store.timelineFit ? "타임라인 맞춤 중: 처음부터 끝까지 보이는 폭에 맞춥니다(크기·길이가 바뀌면 다시 맞춤)" : "타임라인 맞춤: 처음부터 끝까지 보이는 폭에 맞춥니다")
+                    .accessibilityLabel("타임라인 맞춤")
                 Image(systemName: "minus.magnifyingglass").foregroundStyle(.secondary)
-                Slider(value: $store.timelineZoom, in: 0.2...12).frame(width: 120).help("타임라인 확대")
+                Slider(value: Binding(get: { store.timelineZoomSliderValue }, set: { store.timelineZoomSliderValue = $0 }), in: 0...1)
+                    .frame(width: 120).help("타임라인 가로 확대(왼쪽 끝 = 타임라인 맞춤)")
+                    .accessibilityLabel("타임라인 가로 확대")
                 Image(systemName: "plus.magnifyingglass").foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
@@ -51,7 +66,7 @@ struct TimelinePane: View {
           }
             ZStack {
                 TimelineRepresentable(store: store, state: TimelineDrawState(store: store), pixelsPerFrame: store.timelineZoom,
-                                      laneZoomRevision: LaneZoom.shared.revision)
+                                      fit: store.timelineFit, laneZoomRevision: LaneZoom.shared.revision)
                 if store.timeline.isEmpty && store.durationFrames == 0 {
                     Text(store.assets.isEmpty ? "영상·소리 파일을 가져온 뒤 여기로 끌어 놓거나 목록의 + 단추를 누르세요"
                                               : "왼쪽 목록의 미디어를 레인에 끌어 놓거나 + 단추를 누르세요")
@@ -112,6 +127,8 @@ struct TimelineRepresentable: NSViewRepresentable {
     let store: ProjectStore
     let state: TimelineDrawState
     let pixelsPerFrame: Double
+    /// task 249 UI-02: 타임라인 맞춤이면 pixelsPerFrame 대신 보이는 폭에서 계산한 맞춤 배율을 쓴다
+    let fit: Bool
     /// LANE-VERTICAL-ZOOM-01: changes whenever a lane height changes, so SwiftUI lays the timeline out again
     let laneZoomRevision: Int
 
@@ -119,14 +136,21 @@ struct TimelineRepresentable: NSViewRepresentable {
     func updateNSView(_ c: TimelineContainerView, context: Context) {
         let v = c.timelineView, sv = c.scrollView
         v.state = state
-        let oldPPF = v.pixelsPerFrame, newPPF = CGFloat(pixelsPerFrame)
-        // 가로 확대(2026-10-24, 소유자 요청): 확대 배율이 바뀌면 기준 시각을 보이는 영역의 같은 가로 자리에 둔다(아래 zoomAnchor)
-        let anchor = oldPPF != newPPF ? c.zoomAnchor(playhead: state.playhead, oldPPF: oldPPF) : nil
+        c.fitMode = fit
+        let oldPPF = v.pixelsPerFrame
+        let newPPF = fit ? c.fitPPF(duration: state.timeline.durationFrames) : CGFloat(pixelsPerFrame)
+        // 가로 확대(2026-10-24, 소유자 요청): 확대 배율이 바뀌면 기준 시각을 보이는 영역의 같은 가로 자리에 둔다(아래 zoomAnchor).
+        // 맞춤에서는 처음이 왼쪽 끝이므로 기준을 쓰지 않는다(task 249 UI-02).
+        let anchor = !fit && oldPPF != newPPF ? c.zoomAnchor(playhead: state.playhead, oldPPF: oldPPF) : nil
+        if !fit, oldPPF != newPPF { c.suspendFollowForUserAction() }   // UI-04: 손으로 확대하면 그 재생 동안 따라가지 않음
         v.pixelsPerFrame = newPPF
         c.updateAutoFit()   // LANE-VERTICAL-ZOOM-01: lanes may have changed — fit before the document height is set below
-        let w = max(sv.contentSize.width, TimelineNSView.inset * 2 + CGFloat(state.timeline.durationFrames) * v.pixelsPerFrame + 200)
-        v.setFrameSize(NSSize(width: w, height: max(sv.contentSize.height, TimelineNSView.contentHeight(state.timeline.lanes))))
-        if let anchor { c.applyZoomAnchor(anchor, ppf: newPPF) }
+        v.setFrameSize(NSSize(width: c.documentWidth(duration: state.timeline.durationFrames),
+                              height: max(sv.contentSize.height, TimelineNSView.contentHeight(state.timeline.lanes))))
+        if fit { c.scrollToStart() } else if let anchor { c.applyZoomAnchor(anchor, ppf: newPPF) }
+        c.applyFitAllRequestIfNeeded()
+        c.publishFitPPF(duration: state.timeline.durationFrames)
+        c.followPlayheadIfNeeded(state.playhead)
         v.needsDisplay = true
         v.window?.invalidateCursorRects(for: v)
         c.header.lanes = state.timeline.lanes
@@ -140,7 +164,7 @@ struct TimelineRepresentable: NSViewRepresentable {
 /// 레인 머리(왼쪽 고정, 가로 스크롤과 무관) + 가로로 스크롤하는 타임라인
 final class TimelineContainerView: NSView {
     let header: LaneHeaderView
-    let scrollView = NSScrollView()
+    let scrollView = TimelineScrollView()
     let timelineView: TimelineNSView
     /// TIMELINE-STICKY-RULER-01: the time ruler stays at the top of the timeline viewport. It is a sibling placed over the top
     /// `rulerHeight` strip of the scroll area (the same strip the lane header keeps free), so vertical scrolling moves only the
@@ -174,6 +198,21 @@ final class TimelineContainerView: NSView {
                 }
             }
         }
+        // task 249 UI-03: 보이는 레인 영역의 크기가 바뀌면(가로 스크롤 막대가 생기거나 없어질 때 등 — 바깥 보기 배치가 다시 일어나지 않는 경우 포함)
+        // 레인 맞춤과 타임라인 맞춤을 다시 계산한다. 이전에는 이 경로에서 다시 맞추지 않아 레인 맞춤이 가끔 빗나갔다(조사 기록 참조).
+        NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.updateAutoFit() { self.refreshLaneGeometry() } else { self.syncDocumentHeight() }
+                self.refitHorizontal()
+            }
+        }
+        // task 249 UI-04: 사용자가 스크롤 막대·트랙패드로 스크롤하기 시작하면(프로그램 스크롤에서는 오지 않음) 그 재생 동안 따라가기를 멈춘다
+        NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scrollView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.suspendFollowForUserAction() }
+        }
+        scrollView.onUserScrollWheel = { [weak self] horizontal in if horizontal { self?.suspendFollowForUserAction() } }
+        header.scrollTarget = scrollView   // task 249 UI-03: 레인 머리 위의 휠·트랙패드도 레인을 세로로 스크롤한다
     }
     required init?(coder: NSCoder) { fatalError() }
     /// The fixed ruler covers the top strip of the visible lane area (the clip view, so a legacy scroller column is excluded).
@@ -217,6 +256,107 @@ final class TimelineContainerView: NSView {
         lastZoomAnchor = a; lastZoomOriginX = clip.bounds.minX; lastZoomWidth = clip.bounds.width
     }
 
+    // MARK: 타임라인 맞춤(task 249 UI-02)
+    //
+    // 맞춤 상태에서는 보이는 가로 폭(clip view 폭: 레인 머리·세로 스크롤 막대 제외)에서 왼쪽 여백(inset)과 끝 여백을 뺀 폭에 처음(0)부터
+    // 논리 끝(durationFrames)까지 들어가는 배율을 쓰고, 문서 폭을 보이는 폭과 같게 해 가로 스크롤이 없다. 프레임 ↔ x 변환은 그대로 x(f) = inset + f·ppf라
+    // 눈금자·클립·파형·재생 헤드·누름 판정이 같은 배율을 쓴다. 최대 확대(12)를 넘지 않는다(짧은 타임라인은 왼쪽부터 놓이고 오른쪽이 빈다).
+    // 빈 타임라인은 10초(300프레임) 길이로 본다.
+    static let fitEndPad: CGFloat = 12
+    static let emptyFitFrames = 300
+    var fitMode = false
+    func fitPPF(duration: Int) -> CGFloat {
+        let avail = scrollView.contentSize.width - TimelineNSView.inset - Self.fitEndPad
+        let d = CGFloat(duration > 0 ? duration : Self.emptyFitFrames)
+        guard avail > 1 else { return CGFloat(ProjectStore.timelineMaxZoom) }
+        return min(CGFloat(ProjectStore.timelineMaxZoom), avail / d)
+    }
+    func documentWidth(duration: Int) -> CGFloat {
+        let contentW = scrollView.contentSize.width
+        if fitMode { return contentW }
+        return max(contentW, TimelineNSView.inset * 2 + CGFloat(duration) * timelineView.pixelsPerFrame + 200)
+    }
+    func scrollToStart() {
+        let clip = scrollView.contentView
+        guard clip.bounds.minX != 0 else { return }
+        programmaticScroll = true
+        clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY)); scrollView.reflectScrolledClipView(clip)
+        programmaticScroll = false
+    }
+    /// 슬라이더의 가장 작은 값(맞춤 배율)을 알려 준다. 보기 갱신 중에 관찰 상태를 바꾸지 않도록 다음 차례에 넣는다.
+    func publishFitPPF(duration: Int) {
+        let v = Double(fitPPF(duration: duration))
+        guard abs(store.timelineFitPPF - v) > 1e-9 else { return }
+        DispatchQueue.main.async { [weak store] in
+            MainActor.assumeIsolated {
+                guard let store, abs(store.timelineFitPPF - v) > 1e-9 else { return }
+                store.timelineFitPPF = v
+            }
+        }
+    }
+    /// 보이는 폭이 바뀐 뒤(창·나눔선·패널·스크롤 막대): 맞춤이면 배율·문서 폭을 다시 정한다. 맞춤이 아니면 문서 폭만 맞춘다(손 배율 유지).
+    func refitHorizontal() {
+        guard let st = timelineView.state else { return }
+        let d = st.timeline.durationFrames
+        if fitMode {
+            let ppf = fitPPF(duration: d)
+            if ppf != timelineView.pixelsPerFrame { timelineView.pixelsPerFrame = ppf; timelineView.needsDisplay = true }
+            scrollToStart()
+        }
+        let w = documentWidth(duration: d)
+        if abs(timelineView.frame.width - w) > 0.25 {
+            timelineView.setFrameSize(NSSize(width: w, height: timelineView.frame.height)); timelineView.needsDisplay = true
+        }
+        ruler.needsDisplay = true
+        window?.invalidateCursorRects(for: timelineView)
+        publishFitPPF(duration: d)
+    }
+
+    /// task 249 UI-03: "모든 레인 맞춤" 뒤 세로 스크롤을 맨 위로(레인이 다 들어갈 때). 최소 배율로도 넘치면 그대로 둔다(세로 스크롤 유지).
+    private var handledFitRequest = 0
+    func applyFitAllRequestIfNeeded() {
+        let zoom = LaneZoom.shared
+        guard zoom.fitRequest != handledFitRequest else { return }
+        handledFitRequest = zoom.fitRequest
+        let clip = scrollView.contentView
+        guard clip.bounds.minY != 0,
+              LaneZoom.neededHeight(timelineView.lanes, scale: zoom.fitScale) <= visibleLaneHeight + 0.5 else { return }
+        programmaticScroll = true
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: 0)); scrollView.reflectScrolledClipView(clip)
+        programmaticScroll = false
+    }
+
+    // MARK: 재생 헤드 따라가기(task 249 UI-04)
+    //
+    // 켜져 있고 재생 중이며 끌기 중이 아닐 때, 재생 헤드가 보이는 영역 오른쪽 끝 가까이(edge) 가거나 왼쪽 밖에 있으면 가로 스크롤만 옮겨
+    // 재생 헤드를 보이는 영역 왼쪽 가까이(lead)에 둔다(쪽 넘김). 재생 헤드·선택·확대·세로 스크롤은 바꾸지 않는다.
+    // 멈춤: 재생 중 사용자가 가로로 스크롤(휠·트랙패드·스크롤 막대)하거나 손으로 확대하면 그 재생 동안 멈춘다. 다음 재생 시작이나
+    // 따라가기를 다시 켜면 이어진다. 맞춤 상태에서는 모두 보이므로 스크롤하지 않는다.
+    private(set) var followSuspended = false
+    private var wasPlaying = false, lastFollowSetting = true
+    var programmaticScroll = false
+    static let followEdge: CGFloat = 24, followLead: CGFloat = 40
+    func suspendFollowForUserAction() {
+        if store.isPlaying && !programmaticScroll { followSuspended = true }
+    }
+    func followPlayheadIfNeeded(_ playhead: Int) {
+        let playing = store.isPlaying
+        if playing && !wasPlaying { followSuspended = false }   // 새 재생 시작: 다시 따라감
+        if store.followPlayhead && !lastFollowSetting { followSuspended = false }
+        wasPlaying = playing; lastFollowSetting = store.followPlayhead
+        guard playing, store.followPlayhead, !followSuspended, !fitMode, store.gestureBase == nil else { return }
+        let clip = scrollView.contentView, vis = clip.bounds
+        guard vis.width > Self.followEdge + Self.followLead else { return }
+        let px = timelineView.x(min(playhead, timelineView.state?.timeline.durationFrames ?? playhead))
+        guard px > vis.maxX - Self.followEdge || px < vis.minX else { return }
+        let maxX = max(0, timelineView.frame.width - vis.width)
+        let x = min(max(px - Self.followLead, 0), maxX)
+        guard abs(x - vis.minX) >= 0.5 else { return }
+        programmaticScroll = true
+        clip.scroll(to: NSPoint(x: x, y: vis.minY)); scrollView.reflectScrolledClipView(clip)
+        programmaticScroll = false
+    }
+
     override var isFlipped: Bool { true }
     override func layout() {
         super.layout()
@@ -225,13 +365,24 @@ final class TimelineContainerView: NSView {
         // LANE-SCROLL-CLIP-FIX-01: after a resize the clip view may clamp its scroll origin; keep the header rows on the same y.
         if header.verticalOffset != scrollView.contentView.bounds.minY { header.verticalOffset = scrollView.contentView.bounds.minY; header.needsDisplay = true }
         layoutRuler()
-        if updateAutoFit() { refreshLaneGeometry() }   // LANE-VERTICAL-ZOOM-01: the visible lane area may have changed
+        if updateAutoFit() { refreshLaneGeometry() } else { syncDocumentHeight() }   // LANE-VERTICAL-ZOOM-01: the visible lane area may have changed
+        refitHorizontal()   // task 249 UI-02: the visible width may have changed
+    }
+    /// task 249 UI-03: 문서 높이 = max(보이는 높이, 모든 레인 + 놓기 영역). 창·나눔선 크기가 바뀌면 배율이 그대로여도 맞춘다
+    /// (마지막 레인까지 세로 스크롤로 닿을 수 있게). 바뀌면 머리·커서 영역도 다시 맞춘다.
+    func syncDocumentHeight() {
+        let v = timelineView
+        let h = max(scrollView.contentSize.height, TimelineNSView.contentHeight(v.lanes))
+        guard abs(v.frame.height - h) > 0.25 else { return }
+        v.setFrameSize(NSSize(width: v.frame.width, height: h))
+        v.needsDisplay = true; header.needsDisplay = true
+        window?.invalidateCursorRects(for: v)
     }
 
     // MARK: 처음 맞춤(Auto Fit, LANE-VERTICAL-ZOOM-01)
     //
     // 자동 맞춤 상태(`LaneZoom.autoFit`, 수동 확대 전·"모두 맞춤" 뒤)에서만 한다. 실제로 보이는 레인 영역 높이(스크롤 영역의 clip view)에
-    // 모든 레인이 들어가도록 배율을 최소(0.7)…1 사이로 정한다. 최소 배율로도 넘치면 그 배율로 두고 세로 스크롤한다.
+    // 모든 레인이 들어가도록 배율을 최소(0.55, D-061)…1 사이로 정한다. 최소 배율로도 넘치면 그 배율로 두고 세로 스크롤한다.
     // 타임라인 패널 자체의 높이는 편집기 배치(`EditorLayout.upperHeight`)가 같은 레인 목록으로 정한다.
     // 배치·상태 갱신 안에서 바로 계산하므로(관찰 상태를 바꾸지 않음) 같은 배치 패스에서 레인 머리·내용·문서 높이가 함께 맞는다.
     // 끌기 중에는 하지 않는다(끝난 뒤의 상태 갱신·배치에서 다시 한다).
@@ -253,6 +404,15 @@ final class TimelineContainerView: NSView {
         header.needsDisplay = true
         header.syncZoomControls()
         window?.invalidateCursorRects(for: v)
+    }
+}
+
+/// task 249 UI-04: 사용자의 가로 휠·트랙패드 스크롤을 알린다(재생 헤드 따라가기를 그 재생 동안 멈춤). 스크롤 동작 자체는 그대로다.
+final class TimelineScrollView: NSScrollView {
+    var onUserScrollWheel: ((Bool) -> Void)?
+    override func scrollWheel(with event: NSEvent) {
+        onUserScrollWheel?(abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) || event.modifierFlags.contains(.shift))
+        super.scrollWheel(with: event)
     }
 }
 
@@ -311,6 +471,11 @@ final class TimelineRulerView: NSView {
 final class LaneHeaderView: NSView, NSTextFieldDelegate {
     static let width: CGFloat = 112
     let store: ProjectStore
+    /// task 249 UI-03: 레인 머리 위 휠·트랙패드 스크롤을 레인 스크롤 영역으로 넘긴다(머리는 스크롤 영역 밖의 형제 보기다)
+    weak var scrollTarget: NSScrollView?
+    override func scrollWheel(with event: NSEvent) {
+        if let scrollTarget { scrollTarget.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+    }
     var lanes: [Lane] = Lane.defaults
     var selectedLane: UUID?
     /// 이름 바꾸는 칸도 세로 스크롤을 따라간다(2026-10-11 리뷰: 칸이 다른 레인 위에 남았다)
@@ -984,8 +1149,9 @@ final class TimelineNSView: NSView {
     /// separator; mono = full height. Silence draws a thin centre line. Pending analysis draws a dashed centre line;
     /// an unavailable source draws nothing. Only the visible part is drawn.
     private func drawWaveform(_ c: Clip, _ r: NSRect, _ state: WaveformStore.State, area: NSRect, clip: NSBezierPath) {
-        // below the clip-name strip (label at minY + 4, 16 pt tall); full height only if a lane is ever too short for it
-        let strip = r.height >= Self.waveformLabelStrip + 24 ? Self.waveformLabelStrip : 2
+        // below the clip-name strip (label at minY + 4, 16 pt tall); full height only if a lane is ever too short for it.
+        // task 249 UI-03 (D-061): the audio minimum is now 35 pt, so the name strip stays separate down to strip + 12.
+        let strip = r.height >= Self.waveformLabelStrip + 12 ? Self.waveformLabelStrip : 2
         let inner = NSRect(x: r.minX + 1, y: r.minY + strip, width: r.width - 2, height: r.height - strip - 2)
         guard inner.height > 4, inner.width > 1 else { return }
         NSGraphicsContext.saveGraphicsState()
@@ -1112,8 +1278,9 @@ final class TimelineNSView: NSView {
         NSRect(x: 0, y: 0, width: bounds.width, height: Self.rulerHeight).fill()
         let fps = Int(store.settings.fps)
         // 눈금 간격: 라벨이 70px 이상 떨어지도록 초 단위 선택
-        let candidates = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
-        let stepSec = candidates.first { CGFloat($0 * fps) * pixelsPerFrame >= 70 } ?? 600
+        // task 249 UI-02: 타임라인 맞춤으로 긴 프로젝트(최대 3시간)를 한 화면에 볼 때를 위해 15분·30분·1시간·2시간 간격을 더했다
+        let candidates = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200]
+        let stepSec = candidates.first { CGFloat($0 * fps) * pixelsPerFrame >= 70 } ?? 7200
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor]
         let lastFrame = min(frame(atX: bounds.width), frame(atX: area.maxX) + 1)
         // 그릴 영역 왼쪽 밖 70pt(눈금 글자 폭)부터의 눈금만(위치는 0에서 같은 간격 그대로)
@@ -1124,7 +1291,9 @@ final class TimelineNSView: NSView {
             let px = x(f)
             NSRect(x: px, y: Self.rulerHeight - 8, width: 1, height: 8).fill()
             let s = f / fps
-            NSString(string: String(format: "%d:%02d", s / 60, s % 60)).draw(at: NSPoint(x: px + 3, y: 4), withAttributes: attrs)
+            // 1시간 이상은 h:mm:ss(task 249 UI-02), 그 아래는 이전과 같은 m:ss
+            let label = s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+            NSString(string: label).draw(at: NSPoint(x: px + 3, y: 4), withAttributes: attrs)
             f += stepSec * fps
         }
         NSColor.separatorColor.setFill()

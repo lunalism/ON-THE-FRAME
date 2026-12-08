@@ -20,8 +20,9 @@ import OnTheFrameEngine
 final class LaneZoom {
     static let shared = LaneZoom()
 
-    /// 배율 한도: 0.7이면 영상 38 pt·오디오 45 pt(이름 줄 20 pt + 파형 25 pt)·자막/스펙트럼 24 pt, 3이면 영상 162 pt·오디오 192 pt.
-    static let minScale: CGFloat = 0.7, maxScale: CGFloat = 3
+    /// 배율 한도: 0.55이면 영상 30 pt·오디오 35 pt(이름 줄 20 pt + 파형 약 13 pt)·자막/스펙트럼 19 pt, 3이면 영상 162 pt·오디오 192 pt.
+    /// task 249 UI-03(D-061, 소유자 승인): 최소 0.7 → 0.55. 작은 창에서도 기본 여섯 레인이 들어갈 수 있게 한다(들어가지 않으면 세로 스크롤).
+    static let minScale: CGFloat = 0.55, maxScale: CGFloat = 3
     /// 단추·단축키 한 번의 배율
     static let step: CGFloat = 1.25
     /// 자동 맞춤에서 마지막 레인 아래에 남기는 여백(pt)
@@ -84,8 +85,12 @@ final class LaneZoom {
     /// 모두 맞춤: 수동 값을 지우고 자동 맞춤으로. 맞춤 배율은 타임라인 보기가 지금 보이는 영역으로 다시 계산한다.
     func fitAll() {
         autoFit = true; globalScale = 1; laneFactor = [:]
+        fitRequest &+= 1
         revision &+= 1
     }
+    /// task 249 UI-03: "모든 레인 맞춤"을 고른 횟수. 타임라인 보기가 이 값이 바뀌면 세로 스크롤을 맨 위로 돌린다
+    /// (문서에는 마지막 레인 아래 놓기 영역이 있어, 아래로 스크롤해 둔 상태면 레인이 들어가는 배율이어도 위 레인이 가려져 보였다).
+    @ObservationIgnored private(set) var fitRequest = 0
     /// 새 프로젝트·프로젝트 열기: 처음 상태(자동 맞춤)
     func reset() {
         autoFit = true; fitScale = 1; globalScale = 1; laneFactor = [:]

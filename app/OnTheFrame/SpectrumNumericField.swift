@@ -103,12 +103,14 @@ enum SpectrumNumericProperty: String, CaseIterable {
         }
         return result.isValid ? result : nil
     }
-    func candidate(start: Int, displacement: CGFloat) -> Int? {
+    /// task 249 UI-06: `fine`(Option 누른 채 끌기) = 같은 거리에 1/5 단계(정수 규칙·범위는 같음)
+    static let fineFactor: CGFloat = 5
+    func candidate(start: Int, displacement: CGFloat, fine: Bool = false) -> Int? {
         guard range.contains(start), displacement.isFinite else { return nil }
         let distance = max(0, abs(displacement) - SpectrumNumericControl.threshold)
         let sign: CGFloat = displacement < 0 ? -1 : 1
         // Bound before converting to Int, including hostile synthetic event coordinates.
-        let steps = min(CGFloat(range.upperBound - range.lowerBound), distance / pointsPerStep)
+        let steps = min(CGFloat(range.upperBound - range.lowerBound), distance / (pointsPerStep * (fine ? Self.fineFactor : 1)))
         return min(range.upperBound, max(range.lowerBound, start + Int(sign * steps)))
     }
 }
@@ -201,7 +203,7 @@ final class SpectrumNumericControl: NSView, NSTextFieldDelegate {
         field.isEnabled = enabled
         field.setAccessibilityLabel("스펙트럼 " + property.title)
         field.setAccessibilityIdentifier("spectrum.numeric." + property.rawValue)
-        field.setAccessibilityHelp("좌우로 끌어 정수 조정. 클릭하여 입력. 끌기 중 Escape로 취소.")
+        field.setAccessibilityHelp("좌우로 끌어 정수 조정(Option = 미세). 클릭하여 입력. 끌기 중 Escape로 취소.")
         if tracking == .pressed, !pressIsCurrent { cancelTracking() }
         if let token, tracking == .dragging, store.spectrumNumericScrubToken != token { cancelTracking() }
         if !enabled { cancelTracking() }
@@ -253,7 +255,8 @@ final class SpectrumNumericControl: NSView, NSTextFieldDelegate {
             tracking = .dragging
             guard begin(token), tracking == .dragging else { cancel(token); cancelTracking(); return }
         }
-        guard let value = property.candidate(start: startValue, displacement: dx), value != lastCandidate else { return }
+        guard let value = property.candidate(start: startValue, displacement: dx, fine: event.modifierFlags.contains(.option)),
+              value != lastCandidate else { return }
         lastCandidate = value
         if update(token, value) == .obsolete { cancelTracking() }
     }

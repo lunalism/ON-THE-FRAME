@@ -125,7 +125,7 @@ enum LaneZoomSelfTest {
         let largeScale = zoom.fitScale
 
         // 3. Small window: the lanes cannot fit even at the minimum, so the split stays default and the lanes scroll.
-        await setWindow(height: 640)
+        await setWindow(height: 560)   // task 249 (D-061): at minScale 0.55 the six lanes fit at 640 on this screen, so the no-fit scenario uses 560
         let small = fitNumbers()
         await scrollY(.greatestFiniteMagnitude)
         let scrolled = clip.bounds.minY

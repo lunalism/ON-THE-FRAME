@@ -149,8 +149,33 @@ final class ProjectStore {
         // 프리뷰 자막 그림의 시간 창(§49): 재생 헤드 근처 자막만 그림을 붙잡는다. 보임·숨김은 동기 층 애니메이션 그대로다.
         didSet { if playhead != oldValue { previewHost?.subtitlePlayheadMoved(to: playhead) } }
     }
-    /// 타임라인 확대(프레임당 포인트). 보기를 다시 만들어도 유지한다.
-    var timelineZoom: Double = 2
+    /// 타임라인 확대(프레임당 포인트). 보기를 다시 만들어도 유지한다. 손으로 정한 값이며, 정하면 타임라인 맞춤 상태를 끝낸다(task 249 UI-02).
+    var timelineZoom: Double = 2 { didSet { if timelineFit { timelineFit = false } } }
+    /// task 249 UI-02: 타임라인 맞춤(Fit Timeline). 켜져 있으면 보이는 가로 폭에 처음(0)부터 논리 끝까지 들어가는 배율을
+    /// 타임라인 보기가 그때그때 계산해 쓴다(창·나눔선·패널 크기, 길이 변경, 편집·Undo/Redo, 프로젝트 열기에 따라 다시 계산).
+    /// 저장하지 않는 화면 상태다. 슬라이더·확대 명령으로 배율을 손으로 바꾸면 꺼진다(그 뒤 편집해도 손 배율을 유지).
+    var timelineFit = false
+    /// 지금 보이는 폭에서의 맞춤 배율(타임라인 보기가 알려 준다, 슬라이더의 가장 작은 값). 최대 확대(12)를 넘지 않는다.
+    var timelineFitPPF: Double = 2
+    static let timelineMaxZoom = 12.0
+    /// 타임라인 맞춤 켜기(메뉴·단추). 배율은 보기가 다음 배치에서 맞춘다.
+    func fitTimeline() { if !timelineFit { timelineFit = true } }
+    /// 슬라이더 위치(0…1, 로그 눈금): 0 = 맞춤 배율(가장 작게), 1 = 최대 확대.
+    var timelineZoomSliderValue: Double {
+        get {
+            let lo = timelineFitPPF, hi = Self.timelineMaxZoom
+            guard !timelineFit, hi > lo * 1.0001 else { return 0 }
+            return min(1, max(0, Foundation.log(timelineZoom / lo) / Foundation.log(hi / lo)))
+        }
+        set {
+            let lo = timelineFitPPF, hi = Self.timelineMaxZoom
+            if newValue <= 0.0005 || hi <= lo * 1.0001 { fitTimeline(); return }
+            timelineZoom = lo * pow(hi / lo, min(1, newValue))
+        }
+    }
+    /// task 249 UI-04: 재생 중 재생 헤드 따라가기(기본 켬). 재생 헤드가 보이는 영역 밖으로 나가면 가로 스크롤만 옮긴다(재생 헤드는 옮기지 않음).
+    /// 손으로 가로 스크롤·끌기·스크럽·확대하면 그 재생 동안 멈추고, 다음 재생 시작이나 단추로 다시 켜면 이어진다.
+    var followPlayhead = true
     private(set) var isPlaying = false
     /// A queued Play changes the next toggle action, never the active transport state.
     var playbackRequested: Bool { isPlaying || pendingImagePlay != nil }

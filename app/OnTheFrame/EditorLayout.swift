@@ -6,16 +6,18 @@ import OnTheFrameEngine
 /// - 처음 실행(저장된 위치 없음): 바깥 창을 대상 화면의 쓸 수 있는 영역(메뉴 막대·Dock 제외, visibleFrame, 논리 포인트) 너비·높이의 70%로,
 ///   그 영역 가운데에 둔다. 최소 크기가 들어가면 최소 크기 이상, 쓸 수 있는 영역을 넘지 않는다.
 /// - 다음 실행: 마지막 보통 창 위치·크기(전체 화면·확대 아님)를 되살린다. 쓸 수 있는 화면 밖이면 크기를 줄이고 안으로 옮긴다.
-/// - 편집기 나눔 비율: 위 패널 70% · 타임라인 30%(툴바와 나눔선 두께 제외), 위 패널은 목록 20% · 프리뷰 60% · 정보 20%.
-///   나눔선을 끌어 바꾼 비율을 기억한다.
+/// - 편집기 나눔 비율: 위 패널 65% · 타임라인 35%(task 249 UI-01, 이전 70/30. 툴바와 나눔선 두께 제외한 편집기 내용 높이 기준),
+///   위 패널은 목록 15% · 프리뷰 70% · 정보 15%. 나눔선을 끌어 바꾼 비율을 기억하고, 되살릴 때 창 크기 안으로 맞춘다(최소 높이 지킴).
 /// 저장소는 UserDefaults다. 자체 검사는 `-OTFLayoutSuite <이름>`으로 따로 둔 저장소를 써서 사용자의 저장값을 건드리지 않는다.
 @MainActor
 @Observable
 final class EditorLayout {
     static let shared = EditorLayout()
-    /// 기본 배치: 위 패널 70%·타임라인 30%, 위 패널은 목록 15%·프리뷰 70%·정보 15%(2026-10-10 조정, 이전 20/60/20).
-    /// 이미 저장된 비율은 사용자가 "기본 배치로 재설정"을 고를 때까지 그대로 쓴다.
-    static let defaultUpper = 0.7, defaultMedia = 0.15, defaultInspector = 0.15
+    /// 기본 배치: 위 패널 65%·타임라인 35%(task 249 UI-01 소유자 승인, 이전 70/30), 위 패널은 목록 15%·프리뷰 70%·정보 15%(2026-10-10 조정, 이전 20/60/20).
+    /// 이미 저장된 비율은 사용자가 "기본 배치로 재설정"을 고를 때까지 그대로 쓴다(새 기본값이 저장값을 덮어쓰지 않음).
+    static let defaultUpper = 0.65, defaultMedia = 0.15, defaultInspector = 0.15
+    /// 이전 기본 위 패널 비율(70%). 패널 접기 등으로 저장만 된 이전 기본값도 "기본"으로 보아 자동 높이(아래)를 그대로 적용한다.
+    static let legacyDefaultUpper = 0.7
     /// 패널 최소 크기(포인트). 공간이 모자라면 각 패널 안에서 스크롤한다.
     static let minMedia: CGFloat = 160, minPreview: CGFloat = 320, minInspector: CGFloat = 180, minUpper: CGFloat = 240, minTimeline: CGFloat = 150
     static let divider: CGFloat = 1
@@ -73,7 +75,7 @@ final class EditorLayout {
     }
     func toggleMedia() { mediaCollapsed.toggle(); saveFractions() }
     func toggleInspector() { inspectorCollapsed.toggle(); saveFractions() }
-    /// 기본 배치로 재설정: 비율 70/30·15/70/15, 양쪽 패널 펼침. 창 위치·크기는 바꾸지 않는다.
+    /// 기본 배치로 재설정: 비율 65/35·15/70/15, 양쪽 패널 펼침. 창 위치·크기는 바꾸지 않는다.
     func resetToDefault() {
         upperFraction = Self.defaultUpper; mediaFraction = Self.defaultMedia; inspectorFraction = Self.defaultInspector
         mediaCollapsed = false; inspectorCollapsed = false
@@ -162,7 +164,7 @@ final class EditorLayout {
     /// 자동 높이가 타임라인에 줄 수 있는 가장 큰 몫(위 패널·프리뷰가 절반 가까이 남는다)
     static let maxAutoTimelineFraction: CGFloat = 0.55
     /// 위 패널 비율이 기본값인가(사용자가 "타임라인 높이" 나눔선을 옮기지 않았거나 기본 배치로 되돌렸다)
-    var upperIsDefault: Bool { abs(upperFraction - Self.defaultUpper) < 0.0005 }
+    var upperIsDefault: Bool { abs(upperFraction - Self.defaultUpper) < 0.0005 || abs(upperFraction - Self.legacyDefaultUpper) < 0.0005 }
     /// 기본 비율만으로 정한 위 패널 높이(자동 높이 없음)
     func baseUpper(availH: CGFloat) -> CGFloat {
         min(max(availH * upperFraction, Self.minUpper), max(Self.minUpper, availH - Self.minTimeline))

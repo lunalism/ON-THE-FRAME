@@ -107,6 +107,8 @@ struct OnTheFrameApp: App {
                 Button("레인 세로 확대  ⌥⌘=") { store.verticalZoom(step: 1) }.disabled(store.gestureBase != nil)
                 Button("레인 세로 축소  ⌥⌘−") { store.verticalZoom(step: -1) }.disabled(store.gestureBase != nil)
                 Button("모든 레인 맞춤") { store.fitAllLanes() }.disabled(store.gestureBase != nil)
+                // task 249 UI-02: 처음부터 끝까지 보이는 폭에 맞춤(단축키 없음 — 기존 단축키와 겹치지 않게 메뉴·단추로만)
+                Button("타임라인 맞춤") { store.fitTimeline() }
                 Divider()
                 // 자막(2026-10-22): 재생 헤드에 기본 길이(3초) 자막. 기본 단축키 없음. 자막 레인이 없으면 S1을 함께 만든다.
                 Button("자막 추가") { store.addSubtitleAtPlayhead() }.disabled(store.gestureBase != nil || !store.fileCommandsAvailable)
@@ -126,6 +128,9 @@ struct OnTheFrameApp: App {
                 Button("다음 프레임  →") { store.step(1) }.disabled(store.timeline.isEmpty)
                 Button("처음으로  Home") { store.pauseForEdit(); store.seek(to: 0) }.disabled(store.timeline.isEmpty)
                 Button("끝으로  End") { store.pauseForEdit(); store.seek(to: store.durationFrames) }.disabled(store.timeline.isEmpty)
+                Divider()
+                // task 249 UI-04: 재생 중 재생 헤드 따라가기(타임라인 툴바 단추와 같은 설정)
+                Toggle("재생 헤드 따라가기", isOn: Binding(get: { store.followPlayhead }, set: { store.followPlayhead = $0 }))
             }
         }
     }
@@ -409,6 +414,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if args.contains("-OTFStickyRulerTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // TIMELINE-STICKY-RULER-01, six-lane start
             Task { await StickyRulerSelfTest.run(folder: folder) }
+            return
+        }
+        if args.contains("-OTFUIPolishTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 249 UI-01…UI-06 (DEBUG)
+            Task { await UIPolishSelfTest.run(folder: folder) }
             return
         }
         if args.contains("-OTFLaneZoomTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // LANE-VERTICAL-ZOOM-01, six-lane start

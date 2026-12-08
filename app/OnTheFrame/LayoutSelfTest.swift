@@ -2,7 +2,7 @@
 import AppKit
 
 /// 창·편집기 배치 자체 검사(A-012, Debug 전용). scripts/layout-test.sh가 따로 둔 저장소(-OTFLayoutSuite)로 세 번 실행한다.
-/// - first: 저장값 없음 → 바깥 창 = 쓸 수 있는 영역의 70%, 그 가운데. 나눔 70/30, 20/60/20. 나눔선을 실제 마우스로 끌어 비율을 바꾸고,
+/// - first: 저장값 없음 → 바깥 창 = 쓸 수 있는 영역의 70%, 그 가운데. 나눔 65/35(task 249, 이전 70/30), 15/70/15. 나눔선을 실제 마우스로 끌어 비율을 바꾸고,
 ///   창 위치·크기를 바꿔 저장(사용자가 크기 조절을 끝낸 것과 같은 저장 함수)한다.
 /// - restore: 저장한 창 위치·크기·비율을 되살린다.
 /// - offscreen: 화면 밖 저장값(-OTFLayoutInject로 넣음)을 쓸 수 있는 영역 안으로 옮기고 줄인다.
@@ -32,7 +32,8 @@ enum LayoutSelfTest {
                   String(format: "source %@ frame %.0f×%.0f mid(%.0f,%.0f) visible %.0f×%.0f mid(%.0f,%.0f)", L.restoredFrom, f.width, f.height, f.midX, f.midY, vf.width, vf.height, vf.midX, vf.midY))
             if let sp = L.lastSplit {
                 let H = L.lastContentSize.height - EditorLayout.divider, W = L.lastContentSize.width - 2 * EditorLayout.divider
-                check("split.initial", near(sp.upper, (H * 0.7).rounded()) && near(sp.timeline, H - sp.upper) && near(sp.media, (W * 0.15).rounded())
+                check("split.initial", near(sp.upper, (H * EditorLayout.defaultUpper).rounded())   // task 249 UI-01: 기본 65%(이전 0.7)
+                       && near(sp.timeline, H - sp.upper) && near(sp.media, (W * 0.15).rounded())
                       && near(sp.inspector, (W * 0.15).rounded()) && near(sp.preview, W - sp.media - sp.inspector) && !L.mediaCollapsed && !L.inspectorCollapsed,
                       String(format: "content %.0f×%.0f upper %.0f timeline %.0f media %.0f preview %.0f inspector %.0f", L.lastContentSize.width, L.lastContentSize.height, sp.upper, sp.timeline, sp.media, sp.preview, sp.inspector))
                 // 접기·펼치기(보기 메뉴): 접으면 0, 남는 폭(패널 + 나눔선)은 프리뷰, 펼치면 이전 너비
@@ -57,7 +58,7 @@ enum LayoutSelfTest {
                 L.upperFraction = 0.55; L.mediaFraction = 0.3; L.saveFractions()
                 let resetOK = menu("기본 배치로 재설정")
                 let rs = await current()
-                check("reset.defaultLayout", resetOK && rs == sp && !L.mediaCollapsed && !L.inspectorCollapsed && L.upperFraction == 0.7 && L.mediaFraction == 0.15
+                check("reset.defaultLayout", resetOK && rs == sp && !L.mediaCollapsed && !L.inspectorCollapsed && L.upperFraction == EditorLayout.defaultUpper && L.mediaFraction == 0.15
                       && L.inspectorFraction == 0.15 && w.frame == frame0 && L.defaults.double(forKey: EditorLayout.mediaKey) == 0.15,
                       "split \(rs.map { "\($0.media)/\($0.preview)/\($0.inspector) \($0.upper)/\($0.timeline)" } ?? "nil") frame same \(w.frame == frame0)")
                 // 목록·프리뷰 사이 나눔선을 실제 마우스로 +60 pt 끈다
