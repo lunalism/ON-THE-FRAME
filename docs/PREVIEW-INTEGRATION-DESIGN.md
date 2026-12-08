@@ -4034,6 +4034,112 @@ task 218 전에 꼭 필요하지는 않다. 다만 P3 전에는 필요하고, ta
 - D-020 불변, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED
 - 알려진 화소·색 실패 4개, A7, A14, 수명 주기 감사 의무, 과거 회귀 판정을 보존한다.
 
+### 0.79 Task 250 — Export 통합 기반: 처리 경로 감사, 공유 composition 계약, 원본 충실도 단계 진단 (2026-12-09)
+
+소유자 승인 2026-12-08 KST. 기준 `feature/export-integration` @ `282f799`(Task 249 소스 `753f8f5`). 앱 계층 DEBUG 자체 검사와 타임라인 그리기 도우미만 바꿨다. **Engine·렌더러·Export·저장 형식(format 12)·제품 관문은 바꾸지 않았다.** 제품 관문 상태는 그대로다(P1 CONDITIONALLY_ACCEPTED_TECHNICAL, P2 INCOMPLETE, P3 NOT_STARTED, L4 MEASURED_RECORD·성능 수락 PENDING, CIContext NON_SHARED, Preview 교정 ACCEPTANCE_PENDING, 원래 blackout 원인 UNCONFIRMED, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED).
+
+**A. 처리 경로 감사(소스 참조로 확인, 출력 유사성으로 추론하지 않음).** 제품(Release·DEBUG 플래그 꺼짐) Preview와 Export는 모두 `CompositionPlanner.plan`(Engine `CompositionPlanner.swift`)이 만든 같은 종류의 계획(AVComposition·기본 AVVideoComposition·AVAudioMix)을 쓰고, 둘 다 AVFoundation 기본 합성기로 그린다. 그 뒤로 갈라진다: Preview는 `AVPlayerLayer`(+ 자막·Spectrum CALayer), Export는 자막이 없으면 `AVAssetExportSession`(`AVAssetExportPreset1920x1080`, `ExportService.encodeWithSession`), 자막이 있으면 `SubtitleExporter`(리더 420v·709 선언 → 4:2:0 자막 합성 → AVAssetWriter H.264 High 10 Mb/s). 제품 경로에는 CIContext가 없다. P1 공유 프레임 Preview(`SharedFramePreview`)·`SourceNormalizedComposition`·`SourceColorNormalizer`·`ExperimentalCompositor`는 DEBUG 전용이다(`ProjectStore.productionPreviewP1Enabled`는 `#if DEBUG` 안, `-OTFProductionPreviewP1`). 정지 이미지 경로는 `DEBUG && OTF_IMAGE_IMPORT` + `-OTFEnableImageImport`에서만 켜진다.
+
+| 단계 | Preview | Export | 분류 |
+| --- | --- | --- | --- |
+| 스냅샷·계획 | `timelineChanged` → `CompositionPlanner.plan`(누락 원본 제외 스냅샷) | `beginExport` → 같은 함수 재계획(누락 원본이 있으면 내보내기 차단) | SHARED(계획 함수) · 이번 C1–C5로 의미 일치 확인 |
+| 렌더 동등 편집(Split 등) | 설치된 항목 유지(`previewKeepsItem`, `Timeline.renderEquivalent`) | 항상 새 계획 | SEMANTICALLY_EQUIVALENT · C2로 확인 |
+| composition 트랙·빈 곳·끝 | 계획의 트랙·검정 빈 곳 지시 | 같음 | SHARED · C1 확인 |
+| 영상 디코드·합성 | AVPlayer 기본 합성기 | 세션 또는 리더(기본 합성기) | SEMANTICALLY_EQUIVALENT · SD 패치 내부 0 차이 확인(B) |
+| 편집 중 덮개(cover) | `AVAssetImageGenerator` + CALayer | 없음 | DIVERGENT(편집 중 표시 전용) |
+| 정지 이미지 | `InternalImagePreview` Metal | 같은 계획 → 쓰기 경로 | DEBUG_ONLY |
+| 프레임·시각 대응 | 계획에 고정된 원본 시각, 정확한 탐색 | 세션 1/30 또는 PTS ≤ k/30 | SHARED(매핑) · 프레임 번호 비트로 확인(B) |
+| 변환·레이어 순서 | 계획의 레이어 지시 | 같음 | SHARED · C3 확인. 불투명도·알파는 계획에 없다 |
+| 색 메타데이터·변환 | 계획은 색 속성을 정하지 않음, 표시 색 관리 | 세션 프리셋 / 리더 709 선언·버퍼 709 재태그 | **DIVERGENT** · 601 원본 결함 확인(B) |
+| 오디오 믹스·음량 경사 | `item.audioMix = plan.audioMix` | `session.audioMix` / 리더 믹스 | SHARED · C4 확인 |
+| Spectrum | 재생 시각 기반 CALayer | 공개 경로 차단(`ExportService` 거부), DEBUG 경로만 | DEBUG_ONLY(Export) |
+| 자막 | 같은 래스터(`SubtitleRenderer`)를 CALayer로 | 같은 래스터를 4:2:0 YCbCr로 직접 합성 | DIVERGENT(합성·색 계산) · 자막 목록은 C5로 일치 |
+| 인코딩·출력 | 표시(`.resizeAspect`) | 세션(비트율 프리셋 결정) / 쓰기(10 Mb/s) | DIVERGENT(의도된 출력 차이, 두 Export 경로도 서로 다름) |
+| 취소·실패·수명 | 세대 카운터·항목 교체 | 작업 취소·쓰기 취소·임시 정리·검증 후 승격 | DIVERGENT(필요한 차이) |
+
+감사에서 본 오래된 주석(Engine, 이번에 고치지 않음): `OperationalProjectAdapter` 머리말 "Never called by normal app open/save"(실제로는 열기·재연결에 쓰임), `SourceColorNormalizer` "NOT CONNECTED"(DEBUG P1에서 쓰임).
+
+**B-1. 공유 composition 계약(최소, 자동 검사로 구현).** Preview와 Export가 같은 편집 프로젝트를 나타낸다는 것은 다음이 같다는 뜻으로 정한다(의미 요구). 표시 색 관리·자막 합성 방식·인코더 설정·편집 중 덮개는 정당한 표현 차이로 두되, 의도한 구성이나 편집 시각을 바꾸면 안 된다.
+
+1. 스냅샷 동일성: Preview에 설치된 항목의 asset이 설치된 계획의 composition이다(`installedIsCurrentPlan`).
+2. 길이·캔버스: 프레임 수, composition 길이, renderSize 1920×1080, frameDuration 1/30, 영상·소리 유무.
+3. 프레임 k마다 보이는 레이어 묶음(위부터): 원본 파일, 원본 시각, 변환, 불투명도. 빈 곳은 레이어 없음.
+4. 프레임 k마다 들리는 소리 구간: 원본 파일, 원본 시각, 음량(경사 보간).
+5. 자막 목록(계획에 실린 항목).
+6. 트랙 번호는 비교하지 않는다(계획마다 따로 매김).
+
+구현: `app/OnTheFrame/ExportContractSelfTest.swift`(DEBUG, `-OTFExportContractTest`). 설치된 Preview 항목(asset·videoComposition·audioMix)과 `beginExport`와 같은 호출로 만든 Export 계획을 프레임별로 풀어 비교한다. 장면: C1 빈 곳·끝, C2 렌더 동등 Split(항목 유지)·Undo·Redo, C3 레이어·Transform, C4 클립 음량·페이드, C5 자막. 한계: 계획 의미 계약이다. 화소 증거가 아니며 표시 색 관리, 자막 합성, Spectrum 그리기, 정지 이미지, 누락 원본, P1(DEBUG) 경로는 덮지 않는다.
+
+**B-2. 원본 충실도 단계 진단(RECORD, R-51 판정 아님).** 독립 기준은 task 117 I_PCM 고정 영상 SD709.mp4(`5f82fe02…`, colr 1/1/1)·SD601.mp4(`af41d4d7…`, colr 6/1/6)와 생성기 코드표(같은 RGB 색을 각 행렬로 부호화한 8비트 video range 값)다. 단계: 1 원본 디코드 → 2 Preview 항목 비디오 출력(표시 전) → 3 인코딩 전 Export 프레임(자막 경로 리더 설정) → 4a 세션 Export 디코드 → 4b 쓰기 경로 Export 디코드. 패치 9개 내부 평균(가장자리 30% 제외), 프레임 0·15·29. 출력 색 태그는 기존 독립 판독기 `colrprobe.py`로 읽었다.
+
+| 원본 | 1 원본 | 2 Preview | 3 인코딩 전 | 4a 세션 | 4b 쓰기 | 출력 태그 |
+| --- | --- | --- | --- | --- | --- | --- |
+| SD709 | 자기 코드 0 | 0 | 0 | ≤1 | ≤1 | 1/1/1 |
+| SD601 | 자기 코드 0 | 0 | 0 | ≤1 | ≤1 | **1/1/1(709)** |
+| SD601 코드값 대 의도한 색의 709 코드(참고) | 21 | 21 | 21 | 21 | 21 | — |
+
+- 참고 행: 1–3단계 버퍼는 601 코드값을 그대로 담으며 그 자체로는 결함이 아니다(버퍼 태그에 따라 해석된다). 결함은 출력 태그가 709인 4a·4b에서 생긴다.
+- **확인한 결함(독립 증거):** SD601 원본(601 태그)의 코드값이 모든 단계를 바뀌지 않고 지나가, 두 제품 Export 경로 모두 **709로 태그된 파일에 601 코드값**을 쓴다. 의도한 색과의 차이는 패치 내부 최대 21 코드값(패치 12·15; 회색 패치 0·5·10은 0)이다. §42에 "알려진 제품 문제"로 적힌 동작을 독립 기준으로 처음 수치화한 것이다. 고치려면 Export 색 처리 정책(601 → 709 변환, 또는 원래 태그 유지)을 정해야 하며 이는 기존 색 결정(D-041 등)에 걸린 소유자 결정이다. 이번에 고치지 않았다.
+- SD709 원본은 패치 내부에서 단계마다 0(인코딩 뒤 ≤1)이다. 가장자리 동작(알려진 확대 가장자리 실패 3개)은 이 측정에 들어가지 않는다.
+- 시각: 원본 ID와 원본 프레임 번호 비트를 모든 단계·두 원본·세 프레임에서 정확히 다시 읽었다(PASS).
+- Preview 대 인코딩 전(같은 1920×1080, 전체 화면 4화소 간격): SD709 dY 0·dC 0, SD601 dY 0·dC 8(RECORD; 패치 내부는 0).
+- Preview 출력 버퍼가 화면에서 어떤 행렬로 표시되는지는 확인하지 않았다(UNVERIFIED). 같은 코드값이라도 Preview 표시는 601로 해석될 수 있어, 화면 Preview와 Export 파일의 색이 다를 가능성이 있다.
+
+**C. E4-d와 공개 Spectrum Export 차단 조건(문서 재고, 이번에 해제하지 않음).**
+
+| 조건 | 현재 상태 | 근거 | 필요한 일 | 수락 기준(제안) |
+| --- | --- | --- | --- | --- |
+| 확대 가장자리 결함 3개(6×·2.25×·3×, inside 2999/2519/1499) | 실패, 제품 결함 | §0.35 D, §0.39, T246 E7/E8 | 기본 합성기 경로의 가장자리 처리 수정(실험 합성기 제품 통합은 NO-GO) | 해당 Engine 시험 통과, Export 기준 프레임 균일 |
+| 표기 없는 SD 색(Y 14·Cb 8) | 실패, 계약이 D-041로 대체됐을 가능성 | §0.35, §0.38 | 독립 기준과 D-041/D6 검토 → 소유자 결정 | 결정된 계약의 독립 기준 대조 |
+| 601 원본 Export 태그·코드 불일치 | **이번에 독립 측정으로 확인** | 위 B-2 | Export 색 정책 결정 후 구현 | B-2 진단의 SD601 4a·4b가 의도한 709 코드에 승인 허용치 안 |
+| S2B C7 기하(x=240 경계)·Cp13 색 잔차·x59 | 원인 미확정 | HANDOFF 134–140 | 기하 계약 결정 O-C7-1~16 | 재검증 |
+| D2 조건부·D6 최종 OPEN·D3 실제 overlay | 미검증 | D-045·D-046·D-047 | 외부 재생기·출력 메타데이터 확인 | 결정별 |
+| F1(재생 시작 요청 누락 4회) | 열림 | DECISIONS F1 | 원인 조사 | 재현 0 |
+| FullPreviewParity G4(CAL-B/RES-B)·G5 | INCONCLUSIVE·차단 | 2026-11-26 | v3 통합 | G4·G5 판정 |
+| Spectrum Export 공개 경로 | 코드 차단(`ExportService` 거부, `spectrumExportBlockReason`) | §4 | P5 parity·소유자 수락 | 별도 승인 |
+
+**D. R-51 독립 검증 설계(제안, 미승인 허용치).** Preview = Export는 원본 보존의 증거가 아니다. 단계마다 독립 기대값을 쓴다: 원본 → 가져오기·해석(독립 디코드 대 생성기 코드표) → Preview(항목 출력 + 별도 화면 캡처) → 인코딩 전 Export 프레임 → 디코드한 최종 파일 + 출력 태그(colrprobe). 이번 진단(B-2)이 SD709·SD601·패치 내부·시각을 덮는다. 남은 범주와 필요한 것:
+
+| 범주(task 195 승인 8개 중) | 상태 | 필요한 것 |
+| --- | --- | --- |
+| SD709 | 패치 내부·시각 측정(RECORD) | 가장자리·화면 표시, 허용치 승인 |
+| SD601 | **결함 확인** | Export 색 정책 결정·수정 |
+| 표기 없는 SD·HD | 고정 영상 없음 | 같은 생성기로 colr 없는 I_PCM 생성(별도 승인) |
+| 09 흑백 실제 영상 | 독립 기준 없음 | 기준 방식 결정 |
+| sRGB·Display P3 JPEG, 알파 PNG | 이미지 경로 DEBUG 전용 | 이미지 경로 제품화 뒤 |
+| 공통: 프레임 경계·의도된 검정 | 빈 곳·끝 계약(C1)과 시각 비트만 | 경계 프레임 화소 측정 |
+| 공통: 변환·캔버스 기하 | 계획 계약(C3)만 | 가장자리 결함 해결 뒤 화소 측정 |
+| 공통: 자막·Spectrum·오디오 시각 | 자막 목록(C5)·음량 경사(C4)만, Spectrum Export 차단 | 디코드 출력에서 자막 위치·소리 정렬 측정 |
+
+손실 코덱 차이를 정확한 화소 일치로 다루지 않고, 기존 임계(예: 표기 없는 SD 계약 2, 대응 ±16)를 바꾸지 않는다. 허용치는 소유자 승인 전까지 RECORD다.
+
+**E. P2 의무별 상태(이번 감사·실행 기준).**
+
+| 의무 | 상태 | 근거·남은 것 |
+| --- | --- | --- |
+| A7 드문 취소·실패 | OPEN_VERIFICATION | 결정적 장부 시험만 있음. 강제 재현 하네스는 별도 승인 필요(§0.42·§0.43) |
+| A14 Reader 시간 범위 | DEFERRED_BY_APPROVAL | task 195에서 조사 종료, 한계로 기록 |
+| A-010 프레임 0 불일치 | OPEN_VERIFICATION | 원인 미확정, `-OTFLayerDiag` 실행 경로 선택은 별도 승인 |
+| 자원 소유·해제(A9) | DEFERRED_BY_APPROVAL | v1.0 메모리 누수·긴 길이 안정성 점검으로 이월(면제 아님) |
+| CIContext 수명 | OPEN_VERIFICATION | 이번 감사: 제품 Preview·Export 경로에 CIContext 없음(DEBUG P1·실험 경로만, 인스턴스별). NON_SHARED 유지, 해제는 미검증 |
+| G4 자원 guard 강제 불일치 | BLOCKED | 강제 방식과 문구 정정 중 소유자 선택 필요. 이번 빌드·실행도 같은 관측형 sampler를 썼다 |
+| G4 프레임 검증 묶음(CoverContinuity) | CLOSED_WITH_EVIDENCE | T244-03 19/19(413 검사) — 자원 guard 감사와 별개 |
+| 기존 화소·색 실패 4개 | OPEN_IMPLEMENTATION(가장자리 3) / BLOCKED(표기 없는 SD, 소유자 결정) | 위 C |
+| L4 성능 | OPEN_VERIFICATION | MEASURED_RECORD, 수치 기준 없음, 수락 PENDING |
+
+P2는 감사만으로 완료로 표시하지 않는다(INCOMPLETE 유지). 이번에 P2 의존 코드는 바뀌지 않아 Engine 전체 회귀를 다시 돌리지 않았다.
+
+**F. R-57/D-062 파형 회귀.** LaneZoom 시험 계약을 승인 정책으로 바꿨다: 이전 단일 검사 `waveform.readableAtMinimum`(최소 배율에서 24 pt)을 `waveform.compactMinimum15`(35 pt 레인, 이름 줄 20 pt, 파형 영역 15 pt), `waveform.nameStripSeparate`(35–43 pt와 최대에서 이름 줄 분리), `waveform.normalHeight24`(44 pt 이상 모두 24 pt, 첫 44 pt 단계 그리기 확인)로 대체했다. 그리기와 시험이 같은 규칙을 쓰도록 `TimelineNSView.waveformNameStrip(clipHeight:)`을 만들었다(동작 불변). 결과: B1 28/28, C1 28/28(다른 단언·허용 오차 불변). **R-57 자동 검증 통과.** Task 249 B4의 `waveform.readableAtMinimum` FAIL(이전 계약)은 역사 기록으로 그대로 둔다.
+
+**G. 빌드·실행(증거 `Results/ExportFoundation-T250-*`).**
+- B1(계획 1/2): 성공, 새 경고 0, 컴파일러 최대 1248.5 MiB, 실행 파일 `9b3c43ae…`. contract-a1: 계약 C1–C5 36/36 PASS, 충실도 2개 FAIL(시험 도구 결함: 계약 장면이 타임라인을 바꾸면 store의 미디어 목록이 그 타임라인 기준으로 바뀌어 미리 가져온 SD 원본을 찾지 못함). lanezoom-a1 28/28.
+- C1(교정 1/2): 원본을 계약 장면 전에 잡도록 시험만 고침. 성공, 새 경고 0, 컴파일러 최대 1245.9 MiB, 실행 파일 `12e107a9…`. 실패 0: contract-a2 62/62, lanezoom-a2 28/28, TimelineDraw 69, UIPolish 572, EditFix 30, Transform 11, Shortcut 44. 모두 guard 중지 없음, 충돌 0, fixture 불변.
+- 남은 예산: 계획 1, 교정 1. 실행 시도: contract·LaneZoom 각 2/2, 나머지 1/2.
+- 소유자 수동 시험: 필요 없음(제품 UI 동작 변경 없음).
+- manifest `Results/ExportFoundation-T250-R/manifest-T250-final.sha256` 196항목 일치(`61f67661…`). 관리 저장공간 17.09 GiB(기준 16.19 GiB, +0.90 GiB).
+
+**H. 다음 통합 묶음(제안).** 실제 남은 의존성 순서: (1) **Export 색 정책 소유자 결정**: 601 태그 원본을 709로 변환할지, 원래 태그를 유지할지. 표기 없는 SD 계약(D-041)도 함께 정한다. (2) 결정된 정책을 두 Export 경로에 구현하고, 이번 단계 진단을 수락 시험으로 확장한다(표기 없는 SD·HD I_PCM 고정 영상 생성 포함). (3) 기본 합성기 경로의 확대 가장자리 결함 3개 수정. (4) 화면 표시 Preview 색 확인(소유자 수동·캡처). E4-d·공개 Spectrum Export는 이 뒤 P5 parity와 별도 승인의 일이다.
+
 ### 0.78 Task 249 — UI·편집 워크플로 다듬기, 자동 검증 통과, 소유자 수동 대기 (2026-12-08)
 
 소유자 승인(2026-12-08 KST)한 통합 묶음이다. 앱 계층만 바꿨다. Engine·composition 계획·렌더러·오디오 처리·Export 코드는 바꾸지 않았고, 저장 형식(format 12)과 새 렌더링 값도 없다. 상태 표기: IMPLEMENTED = 코드 반영, VERIFIED = 아래 자동 검사 통과(물리 화면 정확성은 소유자 확인 전까지 주장하지 않음).
