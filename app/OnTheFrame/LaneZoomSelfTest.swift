@@ -192,12 +192,35 @@ enum LaneZoomSelfTest {
         // The lane-height drawing path at the minimum (stereo waveform under the 20 pt label strip) renders.
         await settleLayout()
         let rendered = tv.bitmapImageRepForCachingDisplay(in: tv.visibleRect).map { rep -> Bool in tv.cacheDisplay(in: tv.visibleRect, to: rep); return rep.pixelsWide > 0 } ?? false
-        for _ in 0..<20 { s.verticalZoom(step: 1) }
+        // D-062 normal-height condition: the first step at or above 44 pt (the height where the 24 pt rule applies) is drawn too.
+        var normalH: CGFloat = 0, normalRendered = false
+        for _ in 0..<20 {
+            s.verticalZoom(step: 1)
+            if normalH == 0, height(a3) >= 44 {
+                normalH = height(a3); await settleLayout()
+                normalRendered = tv.bitmapImageRepForCachingDisplay(in: tv.visibleRect).map { rep -> Bool in tv.cacheDisplay(in: tv.visibleRect, to: rep); return rep.pixelsWide > 0 } ?? false
+            }
+        }
         let atMax = height(a3), moreIn = s.verticalZoom(step: 1)
         await settleLayout()
         check("zoom.limits", atMin == (64 * LaneZoom.minScale).rounded() && !moreOut && atMax == 64 * LaneZoom.maxScale && !moreIn
               && lanes().filter { $0.id != a3 }.map { height($0.id) } == othersBefore, "min \(atMin) max \(atMax) moreOut \(moreOut) moreIn \(moreIn)")
-        check("waveform.readableAtMinimum", waveformArea >= 24 && rendered, "audio lane \(atMin) pt, waveform area \(waveformArea) pt, rendered \(rendered)")
+        // Revised waveform contract (D-062, owner-approved 2026-12-08; R-57). Replaces the former single check
+        // `waveform.readableAtMinimum` (24 pt at the minimum), which stays a historical FAIL on the task 249 B4 app.
+        // Waveform region = clip height - name strip (the same measure as the former check). Drawing uses the same rule
+        // (`TimelineNSView.waveformNameStrip`), so the check reads what is drawn.
+        let stripAtMin = TimelineNSView.waveformNameStrip(clipHeight: atMin)
+        check("waveform.compactMinimum15", atMin == (64 * LaneZoom.minScale).rounded() && atMin - stripAtMin >= 15 && rendered,
+              "audio lane \(atMin) pt, strip \(stripAtMin), waveform region \(atMin - stripAtMin) pt (former measure \(waveformArea)), rendered \(rendered)")
+        let compactRange = stride(from: atMin, to: 44, by: 1).map { $0 }
+        check("waveform.nameStripSeparate", stripAtMin == TimelineNSView.waveformLabelStrip
+              && compactRange.allSatisfy { TimelineNSView.waveformNameStrip(clipHeight: $0) == TimelineNSView.waveformLabelStrip && $0 - TimelineNSView.waveformLabelStrip >= 15 }
+              && TimelineNSView.waveformNameStrip(clipHeight: atMax) == TimelineNSView.waveformLabelStrip,
+              "strip at \(atMin)…43 and \(atMax) = \(TimelineNSView.waveformLabelStrip)")
+        let normalRange = stride(from: CGFloat(44), through: atMax, by: 1).map { $0 }
+        check("waveform.normalHeight24", normalH >= 44 && normalRendered && normalH - TimelineNSView.waveformNameStrip(clipHeight: normalH) >= 24
+              && normalRange.allSatisfy { $0 - TimelineNSView.waveformNameStrip(clipHeight: $0) >= 24 },
+              "first step >= 44: \(normalH) pt, region \(normalH - TimelineNSView.waveformNameStrip(clipHeight: normalH)) pt, rendered \(normalRendered); 44…\(atMax) all >= 24")
 
         // 10. Header rows and lane content stay aligned at mixed heights, at the top and scrolled to the bottom.
         func aligned() -> (Bool, String) {

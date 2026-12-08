@@ -416,6 +416,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await StickyRulerSelfTest.run(folder: folder) }
             return
         }
+        if args.contains("-OTFExportContractTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 250 shared composition contract + fidelity stage probe (DEBUG)
+            Task { await ExportContractSelfTest.run(folder: folder) }
+            return
+        }
         if args.contains("-OTFUIPolishTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 249 UI-01…UI-06 (DEBUG)
             Task { await UIPolishSelfTest.run(folder: folder) }
             return

@@ -716,6 +716,10 @@ final class TimelineNSView: NSView {
     /// WAVEFORM-01 (owner decision 2026-11-22): audio lanes are 64 pt (was 40) so the clip name keeps a strip of
     /// `waveformLabelStrip` at the top and the stereo waveform halves are drawn below it.
     static let waveformLabelStrip: CGFloat = 20
+    /// Height of the clip-name strip above an audio clip's waveform for a clip (= lane) height. The waveform region is the rest
+    /// (`clipHeight - strip`). task 249 UI-03 / D-062: the name strip stays separate down to `waveformLabelStrip + 12` pt, which
+    /// covers the compact minimum (0.55 → 35 pt); only shorter clips would draw the waveform under the name.
+    static func waveformNameStrip(clipHeight h: CGFloat) -> CGFloat { h >= waveformLabelStrip + 12 ? waveformLabelStrip : 2 }
     /// 끌어 옮기기 붙음 거리(화면 포인트, 확대 배율과 무관)
     static let snapDistance: CGFloat = 8
     static func height(_ k: LaneKind) -> CGFloat {
@@ -1150,8 +1154,7 @@ final class TimelineNSView: NSView {
     /// an unavailable source draws nothing. Only the visible part is drawn.
     private func drawWaveform(_ c: Clip, _ r: NSRect, _ state: WaveformStore.State, area: NSRect, clip: NSBezierPath) {
         // below the clip-name strip (label at minY + 4, 16 pt tall); full height only if a lane is ever too short for it.
-        // task 249 UI-03 (D-061): the audio minimum is now 35 pt, so the name strip stays separate down to strip + 12.
-        let strip = r.height >= Self.waveformLabelStrip + 12 ? Self.waveformLabelStrip : 2
+        let strip = Self.waveformNameStrip(clipHeight: r.height)
         let inner = NSRect(x: r.minX + 1, y: r.minY + strip, width: r.width - 2, height: r.height - strip - 2)
         guard inner.height > 4, inner.width > 1 else { return }
         NSGraphicsContext.saveGraphicsState()
