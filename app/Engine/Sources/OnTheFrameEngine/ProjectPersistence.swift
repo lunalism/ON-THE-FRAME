@@ -30,7 +30,7 @@ public enum ProjectPersistence {
         public let version: Int
         fileprivate init(state: OperationalProjectAdapter.State, version: Int? = nil) {
             self.state = state
-            self.version = version ?? (!state.timeline.spectra.isEmpty ? ProjectFile.appearanceVersion : (state.timeline.stillImageIDs.isEmpty ? ProjectFile.version(for:state.timeline) : 9))
+            self.version = version ?? (!state.timeline.spectra.isEmpty ? ProjectFile.spectraVersion(state.timeline.spectra) : (state.timeline.stillImageIDs.isEmpty ? ProjectFile.version(for:state.timeline) : 9))
         }
         public var timeline: Timeline { state.timeline }
         public var projectID: UUID { state.projectID }

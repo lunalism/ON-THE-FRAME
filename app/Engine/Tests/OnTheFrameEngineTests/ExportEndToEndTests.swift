@@ -51,8 +51,9 @@ final class ExportEndToEndTests: XCTestCase {
         t = try t.lifting(clip: t.clips[1].id)                           // 빈틈 [120,210)
         XCTAssertEqual(t.start(of: thirdID), thirdStart)                 // 남은 클립 위치 그대로
         t = try t.trimmingEnd(clip: thirdID, by: -60)                    // TA[0,60)@210, 길이 270
-        t = try t.inserting(media: tb.id)
-        t = try t.lifting(clip: t.clips.last!.id)                        // 끝 빈틈 [270,360)
+        // task 246 (R-53): 편집은 끝 빈틈을 만들지 않으므로, 끝 빈틈 [270,360)은 이전 규칙으로 저장된 프로젝트의 길이로 만든다(렌더 시험 그대로)
+        XCTAssertEqual(t.durationFrames, 270)
+        t = Timeline(clips: t.clips, audioClips: t.audioClips, lanes: t.lanes, media: t.media, mediaFrames: t.mediaFrames, mediaHasAudio: t.mediaHasAudio, mediaHasVideo: t.mediaHasVideo, durationFrames: 360)
         XCTAssertEqual(t.durationFrames, 360); XCTAssertEqual(t.gaps, [0..<20, 120..<210, 270..<360]); XCTAssertTrue(t.isValid)
 
         let plan = try await CompositionPlanner.plan(t, media: [ta.id: ta, tb.id: tb])

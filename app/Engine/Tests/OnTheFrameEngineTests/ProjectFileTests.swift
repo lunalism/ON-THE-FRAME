@@ -21,6 +21,8 @@ final class ProjectFileTests: XCTestCase {
         t = try t.unlinking(clip: right).lifting(clip: t.clips[2].id)              // B 쌍 지움 → 빈틈 [100,160)
         t = try t.movingFree(clip: ra, toStart: 55).linking(right, ra)           // 소리 +15, 다시 연결
         t = try t.renamingLane(Lane.videoID, to: "인터뷰 영상").renamingLane(Lane.audioID, to: "현장음")
+        XCTAssertEqual(t.durationFrames, 115)   // task 246 (R-53): 편집은 끝 빈틈을 남기지 않는다(소리 [55,115)가 끝)
+        t = Timeline(clips: t.clips, audioClips: t.audioClips, lanes: t.lanes, media: t.media, mediaFrames: t.mediaFrames, mediaHasAudio: t.mediaHasAudio, mediaHasVideo: t.mediaHasVideo, durationFrames: 160)   // 이전 규칙으로 저장된 끝 빈틈 [115,160)을 가진 파일 표본(형식 시험 그대로)
         XCTAssertTrue(t.isValid); XCTAssertEqual(t.syncOffset(of: right), 15); XCTAssertEqual(t.durationFrames, 160)
         return t
     }

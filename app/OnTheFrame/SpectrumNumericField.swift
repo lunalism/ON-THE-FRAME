@@ -6,6 +6,7 @@ import OnTheFrameEngine
 enum SpectrumNumericProperty: String, CaseIterable {
     case startX, startY, endX, endY, height, thickness, reaction, lowHz, highHz, bands, windowMs, offsetMs
     case hueInterpolationDegrees
+    case floorDB   // task 246 (R-54): owner-approved configurable dB floor (inspector policy −120…−1 dB; model accepts any value < 0)
     var title: String {
         switch self {
         case .startX: "시작 X"
@@ -21,6 +22,7 @@ enum SpectrumNumericProperty: String, CaseIterable {
         case .windowMs: "분석 창 길이 (ms)"
         case .offsetMs: "오디오 오프셋 (ms)"
         case .hueInterpolationDegrees: "색조 보간 (°)"
+        case .floorDB: "dB 바닥 (dB)"
         }
     }
     var range: ClosedRange<Int> {
@@ -35,6 +37,7 @@ enum SpectrumNumericProperty: String, CaseIterable {
         case .windowMs: 1...1000
         case .offsetMs: -10_000...10_000
         case .hueInterpolationDegrees: 0...360
+        case .floorDB: -120...(-1)
         }
     }
     /// Frequency bounds depend on the other current value; never adjust that value.
@@ -52,7 +55,7 @@ enum SpectrumNumericProperty: String, CaseIterable {
     var pointsPerStep: CGFloat {
         switch self {
         case .thickness: 6
-        case .reaction, .windowMs: 2
+        case .reaction, .windowMs, .floorDB: 2
         case .bands: 4
         default: 1
         }
@@ -73,6 +76,7 @@ enum SpectrumNumericProperty: String, CaseIterable {
         case .windowMs: return style.windowMs
         case .offsetMs: return style.offsetMs
         case .hueInterpolationDegrees: return style.hueInterpolationDegrees
+        case .floorDB: return style.floorDB
         }
         return SpectrumStyleDraft.wholePixels(raw)
     }
@@ -95,6 +99,7 @@ enum SpectrumNumericProperty: String, CaseIterable {
         case .windowMs: result.windowMs = value
         case .offsetMs: result.offsetMs = value
         case .hueInterpolationDegrees: result.hueInterpolationDegrees = value
+        case .floorDB: result.floorDB = value
         }
         return result.isValid ? result : nil
     }

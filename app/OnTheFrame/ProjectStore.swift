@@ -302,16 +302,45 @@ final class ProjectStore {
                 invalidateImagePlaybackReconstruction()
                 previewHost?.spectrumOverlay.discardNaturalEnd()
             }
+            #if DEBUG
+            if generation != oldValue { EditTrace.generationChanged(from: oldValue, to: generation, reason: generationReasonForTrace) }   // task 229: trace only
+            generationReasonForTrace = nil
+            #endif
         }
     }
     /// 프리뷰에 적용된 세대(재구성·탐색까지 끝난 것)
     private(set) var appliedGeneration = 0
     #if DEBUG
+    /// 자체 검사 전용(task 229): 바로 다음 generation 증가의 원인 이름(EditTrace 기록용, 제품 동작에 쓰지 않음)
+    @ObservationIgnored var generationReasonForTrace: String?
     /// 자체 검사 전용: 세대별 적용 전 지연(오래된 재구성이 늦게 끝나는 경우를 일부러 만든다)
     @ObservationIgnored var testRebuildDelay: [Int: UInt64] = [:]
+    /// 자체 검사 전용(task 225 G4): 이 세대의 재구성을 계획 뒤 실패시킨다(기존 실패 처리 경로 확인)
+    @ObservationIgnored var testRebuildFailure: Set<Int> = []
     /// 자체 검사 전용: 버린 오래된 재구성 수
     private(set) var staleRebuildsDropped = 0
+    /// P1 제품 Preview 통합(D-051, task 158): DEBUG 실행 인수로만 켜진다. 기본은 꺼짐(기존 Preview). Release 앱에는 이 경로가 없다.
+    /// 과거 DEBUG 증명(`-OTFSharedPlaybackProof`, task 155)과 섞이지 않게, 그 인수가 있으면 켜지지 않는다.
+    static let productionPreviewP1Enabled: Bool = {
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("-OTFProductionPreviewP1") && !args.contains("-OTFSharedPlaybackProof")
+    }()
+    /// P1: 설치한 항목의 렌더링 경로(계획 세대, 항목 식별, 경로·사유). 지금 항목과 식별이 같을 때만 그 항목을 설명한다(overlay만 바뀐 갱신은 세대만 늘고 항목·경로는 그대로다).
+    private(set) var previewRenderPath: PreviewRenderPathRecord?
+    var installedPreviewRenderPath: PreviewRenderPathRecord? {
+        guard let r = previewRenderPath, r.describes(itemID: player.currentItem.map { ObjectIdentifier($0) }) else { return nil }
+        return r
+    }
+    /// Task 167 (P2 진단, `-OTFPreviewDiagnostics`일 때만): 지금 항목이 player에서 빠지기 직전에 그 항목과 합성기 요약을 남긴다.
+    private func diagnosticsDetachCurrentItem(_ reason: String) {
+        guard SharedFramePreviewDiagnostics.isEnabled, let old = player.currentItem else { return }
+        let id = String(UInt(bitPattern: ObjectIdentifier(old).hashValue), radix: 16)
+        SharedFramePreviewDiagnostics.log.info("item detach reason=\(reason, privacy: .public) item=\(id, privacy: .public) t=\(SharedFramePreviewDiagnostics.now(), privacy: .public)")
+        SharedFramePreviewDiagnostics.noteItemDetached(old.customVideoCompositor, reason: reason, item: id)
+    }
+    func diagnosticsAppWillTerminate() { diagnosticsDetachCurrentItem("appWillTerminate") }
     #endif
+    /// 설치한 항목의 계획(CompositionPlanner 출력). P1이 켜져도 이 값은 planner 계획 그대로이며, P1 video composition은 항목에만 붙는다.
     private(set) var currentPlan: PlannedComposition?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
@@ -791,22 +820,29 @@ final class ProjectStore {
     /// rebuild가 false면 프리뷰 재구성은 부르는 쪽이 맡는다(변형 편집의 정지 화면 경로)
     /// 끌기 중(gestureBase가 있음)에는 아무것도 하지 않는다: 끌기 기준과 기록이 어긋나지 않게 하고, 기록의 끌기 중 확인(precondition)에 닿지 않게 한다
     /// (CP-01, 2026-10-11: 끌기 중 문맥 메뉴·끝나지 않은 끌기에서 부른 편집이 앱을 멈췄다). 끌기는 놓기(한 단계)나 Esc(취소)로만 끝난다.
-    func commit(_ make: (Timeline) throws -> Timeline, focus: UUID?, select: UUID? = nil, rebuild: Bool = true) {
+    /// task 246 (R-52): returns true when the edit was render-equivalent and the installed Preview item was kept (no pause, no cover, no
+    /// rebuild); the caller must then not rebuild. Every other edit pauses and rebuilds exactly as before.
+    @discardableResult
+    func commit(_ make: (Timeline) throws -> Timeline, focus: UUID?, select: UUID? = nil, rebuild: Bool = true) -> Bool {
         commitInlineEditIfAny()   // 프리뷰 위 글 편집을 먼저 확정(§44)
-        guard gestureBase == nil else { return }
+        guard gestureBase == nil else { return false }
         cancelPendingPress()
-        pauseForEdit()
         do {
-            let t = try make(timeline)
-            guard Self.imageImportEnabled || supportedProductionTimeline(ProductionContent(t)) != nil else { return }
+            let t: Timeline
+            do { t = try make(timeline) } catch { pauseForEdit(); throw error }
+            let keep = previewKeepsItem(for: t)
+            if !keep { pauseForEdit() }
+            guard Self.imageImportEnabled || supportedProductionTimeline(ProductionContent(t)) != nil else { return false }
             history.apply(t, focus: focus)
             selection = select ?? focus
             linkCandidate = nil
             statusMessage = nil
+            if keep { applyRenderEquivalentEdit("commit"); return true }
             if rebuild { timelineChanged() } else { updateWindowDocumentState() }
         } catch let e as EditError {
             statusMessage = e.description
         } catch { statusMessage = error.localizedDescription }
+        return false
     }
 
     /// 목록의 + 단추(2026-10-11): 고른 대상 레인(쌍)의 마지막으로 차지한 끝 뒤에 놓는다(리플 없음, 재생 헤드와 무관).
@@ -844,20 +880,30 @@ final class ProjectStore {
         return (v, a)
     }
 
-    /// 분할: 선택한 클립(없으면 재생 헤드 아래 영상, 없으면 소리 클립)을 재생 헤드에서 나눈다. 연결된 짝도 함께.
+    /// 분할: 대상 클립을 재생 헤드에서 나눈다(task 247 R-55 규칙 — 선택한 클립, 그 밖이면 같은 레인의 재생 헤드 클립, 고른 레인, 하나뿐인 대상). 연결된 짝도 함께.
     /// 고른 것이 자막이면 그 자막을 나눈다(두 조각 같은 글자·모양, 2026-10-22).
     func splitAtPlayhead() {
-        if selectedSpectrum != nil { statusMessage = Self.spectrumEditUnsupported; return }   // 스펙트럼 자르기는 아직 없다(2B-2, 클립 명령에 넘기지 않음)
+        #if DEBUG
+        EditTrace.record("edit.split", detail: "playhead=\(playhead) selection=\(selection.map { $0.uuidString } ?? "nil")")
+        #endif
+        // task 247 (R-55 refinement, owner approval 2026-12-08): a selected Spectrum is not split itself; the video / sound target at the playhead
+        // is resolved by Timeline.splitTarget (bound sound, then chosen clip lane, then the single unambiguous target). The Spectrum stays selected.
         if let id = selection, timeline.subtitle(id) != nil {
             let right = UUID()
             commit({ try $0.splittingSubtitle(id, atFrame: playhead, newIDs: (UUID(), right)) }, focus: right)
             return
         }
-        let target = selection ?? timeline.clipIndex(atFrame: playhead).map { timeline.clips[$0].id }
-            ?? timeline.audioClipIndex(atFrame: playhead).map { timeline.audioClips[$0].id }
-        guard let id = target else { statusMessage = "나눌 클립이 없습니다."; return }
+        // task 247 (R-55): deterministic target (Timeline.splitTarget). Nothing to split → status only: no pause, no timeline / history change.
+        guard case .clip(let id) = timeline.splitTarget(selection: selection, selectedLane: selectedLane, at: playhead) else {
+            if case .none(let why) = timeline.splitTarget(selection: selection, selectedLane: selectedLane, at: playhead) { statusMessage = why }
+            return
+        }
         let right = UUID()
-        commit({ try $0.splitting(clip: id, atFrame: playhead, newIDs: (UUID(), right)) }, focus: right)
+        let before = timeline, videoClip = timeline.lane(of: id) == .video, keepSpectrum = selectedSpectrum?.id
+        let kept = commit({ try $0.splitting(clip: id, atFrame: playhead, newIDs: (UUID(), right)) }, focus: right, select: keepSpectrum, rebuild: false)
+        guard timeline != before, !kept else { return }   // task 246 (R-52): a render-equivalent split keeps the Preview item
+        // task 225: video-clip split rebuilds under the still cover (approved scope); an audio-clip split keeps the existing rebuild
+        if videoClip { rebuildPreviewAfterEdit() } else { timelineChanged() }
     }
 
     /// 선택한 클립 삭제(D-020). ripple이 false면 빈틈을 남기고(다른 클립 위치·길이 그대로), true면 그 구간을 지우고 뒤를 당긴다.
@@ -873,24 +919,34 @@ final class ProjectStore {
     }
 
     func undo() {
+        #if DEBUG
+        EditTrace.record("edit.undo", detail: "canUndo=\(history.canUndo) playhead=\(playhead)")
+        #endif
         spectrumColorEventRevision &+= 1
         commitInlineEditIfAny()   // 프리뷰 위 글 편집을 먼저 확정(§44)
         guard history.canUndo else { return }
         cancelPendingPress()
-        pauseForEdit()
+        let keep = history.undoTarget.map(previewKeepsItem(for:)) ?? false   // task 246 (R-52)
+        if !keep { pauseForEdit() }
         let f = history.undo()
         selection = f.flatMap { isSelectable($0) ? $0 : nil }
-        timelineChanged()
+        if keep { applyRenderEquivalentEdit("undo"); return }
+        rebuildPreviewAfterEdit()   // task 225
     }
     func redo() {
+        #if DEBUG
+        EditTrace.record("edit.redo", detail: "canRedo=\(history.canRedo) playhead=\(playhead)")
+        #endif
         spectrumColorEventRevision &+= 1
         commitInlineEditIfAny()   // 프리뷰 위 글 편집을 먼저 확정(§44)
         guard history.canRedo else { return }
         cancelPendingPress()
-        pauseForEdit()
+        let keep = history.redoTarget.map(previewKeepsItem(for:)) ?? false   // task 246 (R-52)
+        if !keep { pauseForEdit() }
         let f = history.redo()
         selection = f.flatMap { isSelectable($0) ? $0 : nil }
-        timelineChanged()
+        if keep { applyRenderEquivalentEdit("redo"); return }
+        rebuildPreviewAfterEdit()   // task 225
     }
 
     // MARK: 연결·레인 이름(A-012)
@@ -1099,6 +1155,7 @@ final class ProjectStore {
         allowed.reactionPercent = style.reactionPercent
         allowed.lowHz = style.lowHz; allowed.highHz = style.highHz; allowed.bands = style.bands
         allowed.windowMs = style.windowMs; allowed.offsetMs = style.offsetMs
+        allowed.floorDB = style.floorDB   // task 246 (R-54): owner-approved configurable dB floor
         guard style == allowed, style.isValid else { return "스펙트럼의 위치·모양·색상·오디오 분석 값의 범위를 확인해 주세요." }
         guard style != original else { return nil }
         commit({ try $0.settingSpectrumStyle(id, style) }, focus: id)
@@ -1249,6 +1306,7 @@ final class ProjectStore {
         allowed.reactionPercent = style.reactionPercent
         allowed.lowHz = style.lowHz; allowed.highHz = style.highHz; allowed.bands = style.bands
         allowed.windowMs = style.windowMs; allowed.offsetMs = style.offsetMs
+        allowed.floorDB = style.floorDB   // task 246 (R-54): owner-approved configurable dB floor
         guard style == allowed, style.isValid else { return false }
         if kind != "numeric-scrub" { finishSpectrumNumericScrubIfAny() }
         if let session = spectrumLiveSession, session.kind != kind { finishSpectrumLiveSession() }
@@ -1494,10 +1552,10 @@ final class ProjectStore {
     func setClipAudio(_ id: UUID, volumePercent: Int? = nil, muted: Bool? = nil, fadeInFrames: Int? = nil, fadeOutFrames: Int? = nil) {
         guard gestureBase == nil else { return }
         let before = timeline
-        commit({ try $0.settingClipAudio(clip: id, volumePercent: volumePercent.map { max(0, min(100, $0)) }, muted: muted,
+        let kept = commit({ try $0.settingClipAudio(clip: id, volumePercent: volumePercent.map { max(0, min(100, $0)) }, muted: muted,
                                          fadeInFrames: fadeInFrames.map { max(0, $0) }, fadeOutFrames: fadeOutFrames.map { max(0, $0) }) },
                focus: selection ?? id, rebuild: false)
-        if timeline != before { timelineChanged() }
+        if timeline != before, !kept { timelineChanged() }
     }
     enum FadeEdge { case fadeIn, fadeOut }
     /// 타임라인 페이드 손잡이 끌기 중(beginGesture → updateFade… → commitGesture 한 단계, Esc는 cancelGesture).
@@ -1592,8 +1650,8 @@ final class ProjectStore {
     func setTransform(_ id: UUID, _ t: ClipTransform?) {
         guard gestureBase == nil, let c = timeline.clip(id), c.transform != t?.clamped.normalized else { return }
         let before = timeline
-        commit({ try $0.settingTransform(clip: id, t?.clamped) }, focus: selection ?? id, rebuild: false)
-        guard timeline != before else { return }
+        let kept = commit({ try $0.settingTransform(clip: id, t?.clamped) }, focus: selection ?? id, rebuild: false)
+        guard timeline != before, !kept else { return }
         if !stillRebuild(from: before) { timelineChanged() }
     }
 
@@ -1631,9 +1689,28 @@ final class ProjectStore {
         if Self.imageImportEnabled && InternalImagePreview.containsImages(base) { return }
         guard supportedProductionTimeline(ProductionContent(base)) != nil else { return }
         interactive.onItems = { [weak self] items in
-            self?.previewHost?.showStage(items)
             #if DEBUG
-            if let self, let (id, _) = self.liveTransform ?? self.selection.map({ ($0, ClipTransform.identity) }),
+            EditTrace.record("cover.decodeComplete", detail: "items=\(items.count) playhead=\(self?.playhead ?? -1)")
+            #endif
+            guard let self else { return }
+            // task 237 (S3b): an edit cover is activated only while it still owns the latest state; an obsolete result is never shown
+            if var c = self.pendingCover {
+                if let why = self.coverObsolescence(c) {
+                    c.rejected = why; self.pendingCover = c
+                    #if DEBUG
+                    self.coverRejectionsForTest += 1
+                    EditTrace.record("cover.reject", request: c.request, detail: "reason=\(why) frame=\(c.frame) playhead=\(c.playhead)->\(self.playhead) gen=\(c.generation)->\(self.generation) seekToken=\(c.seekToken)->\(self.seekToken) request=\(c.request)/\(self.stillRequest) original=\(c.original)")
+                    #endif
+                    return
+                }
+                c.activated = true; self.pendingCover = c
+                #if DEBUG
+                EditTrace.record("cover.activate", request: c.request, detail: "frame=\(c.frame) playhead=\(self.playhead) seekToken=\(c.seekToken) gen=\(c.generation) original=\(c.original) regenerations=\(c.regenerations) layers=\(items.count)")
+                #endif
+            }
+            self.previewHost?.showStage(items)
+            #if DEBUG
+            if let (id, _) = self.liveTransform ?? self.selection.map({ ($0, ClipTransform.identity) }),
                let t = self.interactive.lastTimeline?.clip(id)?.effectiveTransform {
                 PerfProbe.shared.didShow(.init(scale: t.scale, x: t.x, y: t.y))
             }
@@ -1645,21 +1722,281 @@ final class ProjectStore {
     private func stillRebuild(from before: Timeline) -> Bool {
         if Self.imageImportEnabled && InternalImagePreview.containsImages(timeline) { return false }
         guard previewHost != nil, player.currentItem != nil else { return false }
-        beginStill(before)
-        let target = timeline
-        generation += 1   // 진행 중인 재구성 결과는 버린다(새 상태로 다시 만든다)
+        #if DEBUG
+        EditTrace.record("cover.begin", detail: "playhead=\(playhead) pendingRelease=\(stillReleaseGeneration.map(String.init) ?? "nil")")
+        #endif
+        // task 237: the request id advances BEFORE begin. begin finishes a waiting request synchronously (done(false)); that superseded
+        // request's callback must see itself as not current (its rebuild would only be invalidated again below).
         stillRequest += 1
         let request = stillRequest
+        beginStill(before)
+        #if DEBUG
+        EditTrace.record("cover.decodeBegin", detail: "active=\(interactive.isActive) token=\(interactive.token) frame=\(min(playhead, max(0, before.durationFrames - 1)))")
+        #endif
+        let target = timeline
+        #if DEBUG
+        generationReasonForTrace = "stillRebuild.invalidate"
+        #endif
+        generation += 1   // 진행 중인 재구성 결과는 버린다(새 상태로 다시 만든다)
+        #if DEBUG
+        EditTrace.record("cover.request", request: request)
+        #endif
+        pendingCover = CoverRequest(request: request, original: request, playhead: playhead, frame: min(playhead, max(0, before.durationFrames - 1)),
+                                    generation: generation, seekToken: seekToken, session: projectSession, regenerations: 0)
+        requestCover(target, request)
+        return true
+    }
+    /// 정지 화면 요청과 그 완료 처리(task 237: stillRebuild와 다시 만들기가 같이 쓴다)
+    private func requestCover(_ target: Timeline, _ request: Int) {
         interactive.request(target.excludingMedia(missingUsedMedia)) { [weak self] shown in
             // 더 새 정지 화면 요청이 있으면 그쪽이 다시 만든다. 그 밖에는 그사이 타임라인이 바뀌었어도(예: 가져오기 반영) 지금 상태로 다시 만들고
             // 정지 화면을 내린다(generation을 이미 올려 진행 중 재구성을 버렸으므로 건너뛰면 프리뷰가 옛 항목·정지 화면에 남았다, 2026-10-11 리뷰).
-            guard let self, request == self.stillRequest else { return }
-            if shown || self.timeline != target { self.stillReleaseGeneration = self.generation + 1 }
-            self.timelineChanged()
+            #if DEBUG
+            let c = self?.pendingCover?.request == request ? self?.pendingCover : nil
+            EditTrace.record("cover.callback", request: request, detail: "shown=\(shown) current=\(self?.stillRequest ?? -1) timelineChanged=\(self.map { $0.timeline != target } ?? false) activated=\(c.map { "\($0.activated)" } ?? "n/a") rejected=\(c?.rejected ?? "nil")")
+            #endif
+            self?.coverRequestFinished(request, target: target, shown: shown)
         }
+    }
+    private func coverRequestFinished(_ request: Int, target: Timeline, shown: Bool) {
+        guard request == stillRequest else { return }
+        let cover = pendingCover?.request == request ? pendingCover : nil
+        pendingCover = nil
+        if let c = cover, let why = c.rejected {
+            // task 237: the decoded cover was obsolete and was not shown. Regenerate for the latest state at most once per original edit request;
+            // beyond that (or when a cover cannot be valid: playing, gesture, other project) withdraw it and rebuild as before (exposure possible).
+            if c.regenerations < Self.coverRegenerationLimit, coverRegenerable(why) { regenerateCover(from: c, reason: why); return }
+            #if DEBUG
+            coverFallbacksForTest += 1
+            EditTrace.record("cover.fallback", request: request, detail: "reason=\(why) regenerations=\(c.regenerations) limit=\(Self.coverRegenerationLimit) original=\(c.original) exposure=possible")
+            #endif
+        }
+        let activated = cover.map(\.activated) ?? shown
+        if activated || timeline != target { stillReleaseGeneration = generation + 1; armCoverDeadline() }
+        // task 244: the deadline above is armed once per stage epoch; a regenerated cover shown on the still visible stage keeps the first deadline
+        releasedCover = nil
+        if var c = cover, c.activated, let r = stillReleaseGeneration { c.retarget = nil; c.releaseTarget = r; releasedCover = c }
+        #if DEBUG
+        EditTrace.record("cover.releaseTarget", g: stillReleaseGeneration, request: request)
+        #endif
+        timelineChanged()
+    }
+
+    // MARK: 편집 덮개 요청의 소유(task 237, 2026-12-07 소유자 승인: S3b Option B)
+    //
+    // T235 S3b: 덮개 디코드 중 다른 프레임으로 탐색하면 seek(to:)는 해제 대기(stillReleaseGeneration)만 보고 덮개를 두었고, 디코드 완료는
+    // InteractivePreview 회차만 확인해 이전 프레임(90)의 덮개를 탐색 뒤에 띄웠다. 이제 stillRebuild의 덮개 요청은 요청 번호·프로젝트 회차·
+    // 세대(그 뒤 타임라인 변경 없음)·탐색 번호·재생 헤드를 함께 기록하고, 디코드가 끝나 무대에 올리기 직전에 정수 비교로 다시 확인한다.
+    // 하나라도 바뀌었으면 그 결과를 띄우지 않는다. 원래 편집 요청마다 한 번만 최신 상태로 다시 만들고(탐색 프레임 변경은 탐색 시점에 바로),
+    // 그다음은 덮개 없이 기존처럼 재구성한다(기록 "cover.fallback", 노출 가능). 끌기 덮개는 이 기록이 없다(gestureBase 경로 그대로).
+
+    private struct CoverRequest {
+        let request: Int, original: Int, playhead: Int, frame: Int, generation: Int, seekToken: Int, session: Int
+        var regenerations: Int
+        var activated = false
+        var rejected: String?
+        /// task 240: token of the one deferred retarget scheduled for this request (nil = none). Seeks before it runs only move the playhead.
+        var retarget: Int?
+        /// task 244: for an activated cover waiting for release, the release target its callback set (ownership of that wait)
+        var releaseTarget: Int?
+    }
+    /// 디코드 중이거나 띄운 직후(콜백 전)인 편집 덮개 요청. 콜백·dropStill에서 지운다.
+    @ObservationIgnored private var pendingCover: CoverRequest?
+    /// task 244 (S3): the activated edit cover now on the stage waiting for release (set by its callback; cleared at release, drop, a Transform
+    /// release target and when regenerated). Its request, project session and release target must still match before a seek may regenerate it.
+    @ObservationIgnored private var releasedCover: CoverRequest?
+    /// 원래 편집 요청마다 덮개를 다시 만드는 최대 횟수(소유자 승인 1회, task 244 소유자 승인 2회). 같은 차례 탐색은 합쳐져 한 번만 쓴다.
+    static let coverRegenerationLimit = 2
+    /// 덮개가 지금 상태의 것이 아니게 된 이유(nil이면 아직 유효). 정수 식별자만 비교한다(타임라인 비교 없음).
+    private func coverObsolescence(_ c: CoverRequest) -> String? {
+        if c.request != stillRequest { return "request" }
+        if c.session != projectSession { return "project" }
+        if c.generation != generation { return "timeline" }
+        if c.seekToken != seekToken || c.playhead != playhead { return "seek" }
+        if isPlaying { return "playing" }
+        if gestureBase != nil { return "gesture" }
+        return nil
+    }
+    private func coverRegenerable(_ why: String) -> Bool {
+        (why == "seek" || why == "timeline") && gestureBase == nil && !isPlaying && previewHost != nil && player.currentItem != nil
+    }
+    /// 최신 재생 헤드·타임라인으로 덮개를 다시 만든다. 진행 중 재구성은 stillRebuild처럼 버린다(덮개 없이 항목을 바꾸지 않게).
+    private func regenerateCover(from c: CoverRequest, reason: String) {
+        stillRequest += 1   // begin보다 먼저: begin이 동기로 끝내는 이전 요청의 콜백은 현재가 아니다
+        let request = stillRequest, target = timeline
+        #if DEBUG
+        coverRegenerationsForTest += 1
+        EditTrace.record("cover.regenerate", request: request, detail: "reason=\(reason) original=\(c.original) replaced=\(c.request) fromFrame=\(c.frame) toPlayhead=\(playhead) count=\(c.regenerations + 1)")
+        #endif
+        beginStill(target)
+        #if DEBUG
+        EditTrace.record("cover.decodeBegin", detail: "active=\(interactive.isActive) token=\(interactive.token) frame=\(min(playhead, max(0, target.durationFrames - 1))) regenerated=true")
+        generationReasonForTrace = "coverRegenerate.invalidate"
+        #endif
+        generation += 1
+        pendingCover = CoverRequest(request: request, original: c.original, playhead: playhead, frame: min(playhead, max(0, target.durationFrames - 1)),
+                                    generation: generation, seekToken: seekToken, session: projectSession, regenerations: c.regenerations + 1)
+        #if DEBUG
+        EditTrace.record("cover.request", request: request)
+        #endif
+        requestCover(target, request)
+    }
+    // MARK: 같은 차례 탐색 합치기(task 240, 2026-12-07 소유자 승인: §0.67 Option 1(a))
+    //
+    // T238 S3c: 디코드 중 같은 main-actor 차례에 탐색 두 번(80→210→260)이 오면 첫 탐색이 바로 다시 만들기(상한 1)를 써 버리고, 둘째는
+    // fallback(덮개 없는 교체, blank 7/2)으로 갔다. 이제 다시 만들 수 있는 첫 탐색은 다시 만들기를 바로 하지 않고 main queue에 정확히 하나의
+    // 재목표 작업을 예약한다(번호 retarget). 경계: 그 블록이 실행되기 전의 탐색은 모두 재생 헤드만 바꾸고 같은 예약에 합쳐진다. main queue는
+    // 직렬 FIFO이고 블록은 지금 실행 중인 main-thread 작업이 끝난 뒤에만 실행되므로, 같은 차례의 연속 호출은 항상 합쳐진다. 그 밖의 순서
+    // (다른 main-actor 작업과의 앞뒤)에는 기대지 않는다: 예약 실행 때 요청 번호·재목표 번호·프로젝트 회차·활성화·거부를 다시 확인하고,
+    // 하나라도 다르면 아무것도 하지 않는다. 디코드가 먼저 끝나면 기존 경로(거부 → 다시 만들기 1회)가 최신 재생 헤드로 처리하고 예약은 버려진다.
+    // 상한(원래 요청마다 다시 만들기 1회)·그 뒤 fallback·다른 차례 탐색 동작은 그대로다. 시간 간격·대기열·새 시간 정책은 없다.
+
+    /// 탐색이 디코드 중인 편집 덮개를 따라간다(seek(to:)에서 재생 헤드를 바꾼 직후). 같은 프레임이면 탐색 번호만 다시 묶는다.
+    private func coverFollowSeek() {
+        guard var c = pendingCover, !c.activated, c.rejected == nil, gestureBase == nil else { return }
+        if c.retarget != nil {   // task 240: already scheduled for this request; the playhead is updated and the target is read when it runs
+            #if DEBUG
+            EditTrace.record("cover.coalesce", request: c.request, detail: "retarget=\(c.retarget.map(String.init) ?? "nil") toPlayhead=\(playhead) seekToken=\(seekToken)")
+            #endif
+            return
+        }
+        if c.playhead != playhead, c.regenerations < Self.coverRegenerationLimit, coverRegenerable("seek") {
+            coverRetargetToken &+= 1
+            let tok = coverRetargetToken
+            c.retarget = tok; pendingCover = c
+            #if DEBUG
+            EditTrace.record("cover.retargetScheduled", request: c.request, detail: "retarget=\(tok) fromFrame=\(c.frame) toPlayhead=\(playhead) seekToken=\(seekToken) original=\(c.original)")
+            #endif
+            DispatchQueue.main.async { [weak self] in self?.applyCoverRetarget(tok) }
+            return
+        }
+        followSeekNow(c)
+    }
+    /// task 240: the single deferred retarget. Runs only while the same request still owns the pending cover; otherwise nothing.
+    private func applyCoverRetarget(_ tok: Int) {
+        guard var c = pendingCover, c.retarget == tok, c.request == stillRequest, c.session == projectSession, !c.activated, c.rejected == nil else {
+            #if DEBUG
+            EditTrace.record("cover.retargetDiscard", request: pendingCover?.request, detail: "retarget=\(tok) pending=\(pendingCover.map { "r\($0.request)/t\($0.retarget.map(String.init) ?? "nil")" } ?? "nil") current=\(stillRequest)")
+            #endif
+            return
+        }
+        c.retarget = nil; pendingCover = c
+        #if DEBUG
+        EditTrace.record("cover.retargetApply", request: c.request, detail: "retarget=\(tok) fromFrame=\(c.frame) toPlayhead=\(playhead) seekToken=\(seekToken)")
+        #endif
+        guard gestureBase == nil else { return }   // a drag supersedes the edit cover through its own begin (unchanged path)
+        followSeekNow(c)
+    }
+    /// 탐색을 지금 상태로 처리한다: 같은 프레임이면 다시 묶고, 상한 안이면 다시 만들고, 아니면 덮개를 내린다(task 237 동작 그대로).
+    private func followSeekNow(_ c0: CoverRequest) {
+        var c = c0
+        if c.playhead == playhead {
+            c = CoverRequest(request: c.request, original: c.original, playhead: c.playhead, frame: c.frame, generation: c.generation,
+                             seekToken: seekToken, session: c.session, regenerations: c.regenerations)
+            pendingCover = c
+            #if DEBUG
+            EditTrace.record("cover.reassociate", request: c.request, detail: "frame=\(c.frame) seekToken=\(seekToken)")
+            #endif
+            return
+        }
+        if c.regenerations < Self.coverRegenerationLimit, coverRegenerable("seek") { regenerateCover(from: c, reason: "seek"); return }
+        #if DEBUG
+        coverFallbacksForTest += 1
+        EditTrace.record("cover.fallback", request: c.request, detail: "reason=seek phase=decode exhausted=\(c.regenerations >= Self.coverRegenerationLimit) regenerations=\(c.regenerations) limit=\(Self.coverRegenerationLimit) original=\(c.original) toPlayhead=\(playhead) exposure=possible")
+        #endif
+        dropStill(reason: "seekFallback")   // 이전 결과는 띄우지 않는다. 콜백(shown=false)이 지금 상태로 덮개 없이 재구성한다
+    }
+    // MARK: 해제 대기 중 탐색의 덮개 다시 만들기(task 244, 2026-12-08 소유자 승인: S3, 원래 편집 요청마다 다시 만들기 2회)
+    //
+    // T243 S3: 덮개가 띄워져 해제를 기다리는 동안 다른 프레임으로 탐색하면 seek(to:)가 덮개를 내렸고(dropStill "seek"), 새 항목이 준비될 때까지
+    // 프리뷰가 비었다(blank 10/4). 이제 그 덮개가 아직 이 기다림을 소유하면(요청 번호·프로젝트 회차·해제 목표가 그대로) 내리지 않고, 같은 차례
+    // 합치기(task 240)와 같은 방식으로 main queue에 재목표 작업 하나를 예약한다. 작업은 실행 때 소유를 다시 확인하고 최신 재생 헤드로 덮개를 다시
+    // 만든다(regenerateCover: 세대를 올려 진행 중 재구성을 버림 → 오래된 항목 설치 없음, 새 덮개는 디코드가 끝나 최신 상태와 맞을 때만 무대에 오른다).
+    // 그동안 무대는 이전 덮개 그림을 그대로 둔다(새로 띄우지 않음; 탐색 동안 이전 프레임이 남는 것과 같다). 무대 회차가 바뀌지 않으므로 1000 ms 상한은
+    // 처음 건 것 그대로다(연장·재설정 없음). 상한(2회)을 다 쓴 뒤에는 기록("cover.fallback phase=releasePending")과 함께 덮개를 내리고 기존처럼
+    // 재구성한다(노출 가능). 재생 중·끌기·호스트·항목 없음·Transform 무대는 전과 같이 내린다("seek").
+
+    /// seek(to:)에서 재생 헤드를 바꾸기 전에: true면 덮개 경로가 이 탐색을 맡았다(내리지 않거나 이미 fallback으로 내렸다).
+    private func coverOwnsReleasePendingSeek(to f: Int) -> Bool {
+        if let c = pendingCover, !c.activated, c.rejected == nil { return true }   // unpublished cover: coverFollowSeek() follows after the playhead update
+        guard var c = releasedCover, c.request == stillRequest, c.session == projectSession, let r = c.releaseTarget, r == stillReleaseGeneration else { return false }
+        if c.retarget != nil {   // same turn: already scheduled; the playhead is read when it runs
+            #if DEBUG
+            EditTrace.record("cover.coalesce", request: c.request, detail: "phase=releasePending retarget=\(c.retarget.map(String.init) ?? "nil") toPlayhead=\(f) seekToken=\(seekToken &+ 1)")
+            #endif
+            return true
+        }
+        guard coverRegenerable("seek") else { return false }   // playing / host / item: unchanged drop
+        guard c.regenerations < Self.coverRegenerationLimit else {
+            #if DEBUG
+            coverFallbacksForTest += 1
+            EditTrace.record("cover.fallback", request: c.request, detail: "reason=seek phase=releasePending exhausted=true regenerations=\(c.regenerations) limit=\(Self.coverRegenerationLimit) original=\(c.original) toPlayhead=\(f) exposure=possible")
+            #endif
+            dropStill(reason: "seekFallback")
+            return true
+        }
+        coverRetargetToken &+= 1
+        let tok = coverRetargetToken
+        c.retarget = tok; releasedCover = c
+        #if DEBUG
+        EditTrace.record("cover.retargetScheduled", request: c.request, detail: "phase=releasePending retarget=\(tok) fromFrame=\(c.frame) toPlayhead=\(f) seekToken=\(seekToken &+ 1) original=\(c.original) regenerations=\(c.regenerations)")
+        #endif
+        DispatchQueue.main.async { [weak self] in self?.applyReleasedCoverRetarget(tok) }
         return true
     }
+    /// task 244: the single deferred retarget of a cover waiting for release. Runs only while that cover still owns the wait and the stage.
+    private func applyReleasedCoverRetarget(_ tok: Int) {
+        guard var c = releasedCover, c.retarget == tok else {
+            #if DEBUG
+            EditTrace.record("cover.retargetDiscard", request: releasedCover?.request, detail: "phase=releasePending retarget=\(tok) released=\(releasedCover.map { "r\($0.request)/t\($0.retarget.map(String.init) ?? "nil")" } ?? "nil") current=\(stillRequest)")
+            #endif
+            return
+        }
+        c.retarget = nil; releasedCover = c
+        guard c.request == stillRequest, c.session == projectSession, let r = c.releaseTarget, r == stillReleaseGeneration, previewHost?.isShowingStill == true else {
+            #if DEBUG
+            EditTrace.record("cover.retargetDiscard", request: c.request, detail: "phase=releasePending retarget=\(tok) ownership=changed current=\(stillRequest) releaseTarget=\(stillReleaseGeneration.map(String.init) ?? "nil") showing=\(previewHost?.isShowingStill ?? false)")
+            #endif
+            releasedCover = nil
+            return
+        }
+        #if DEBUG
+        EditTrace.record("cover.retargetApply", request: c.request, detail: "phase=releasePending retarget=\(tok) fromFrame=\(c.frame) toPlayhead=\(playhead) seekToken=\(seekToken)")
+        #endif
+        if c.playhead == playhead {   // back at the shown frame: the shown cover is the latest target again
+            #if DEBUG
+            EditTrace.record("cover.reassociate", request: c.request, detail: "phase=releasePending frame=\(c.frame) seekToken=\(seekToken)")
+            #endif
+            return
+        }
+        guard gestureBase == nil else { return }   // a drag owns the stage through its own path (unchanged)
+        guard coverRegenerable("seek") else { dropStill(reason: "seek"); return }   // e.g. playback started in between: unchanged drop
+        releasedCover = nil
+        regenerateCover(from: c, reason: "seek")
+    }
+    /// task 240: a timeline change (any generation change, also at an unchanged playhead) while an edit cover is still unpublished. That cover
+    /// can no longer be valid, so it is revalidated now instead of at decode completion: within the limit it is regenerated for the current
+    /// timeline (the regeneration's generation bump discards any rebuild already in flight, so no uncovered direct rebuild installs first) and the
+    /// caller skips its own rebuild (the regenerated request's callback rebuilds). Beyond the limit, or when a cover cannot be valid, false: the
+    /// existing path runs (the decoded result is rejected as obsolete at completion and the recorded fallback follows; exposure possible).
+    private func revalidateCoverForTimelineChange() -> Bool {
+        guard let c = pendingCover, !c.activated, c.rejected == nil, gestureBase == nil else { return false }
+        #if DEBUG
+        EditTrace.record("cover.revalidate", request: c.request, detail: "reason=timeline immediate=true frame=\(c.frame) playhead=\(c.playhead)->\(playhead) gen=\(c.generation)->\(generation) regenerations=\(c.regenerations) retarget=\(c.retarget.map(String.init) ?? "nil") original=\(c.original)")
+        #endif
+        guard c.regenerations < Self.coverRegenerationLimit, coverRegenerable("timeline") else { return false }
+        regenerateCover(from: c, reason: "timeline")
+        return true
+    }
+    #if DEBUG
+    /// 자체 검사 전용(task 237): 덮개를 거부한 수·다시 만든 수·덮개 없이 넘어간 수
+    @ObservationIgnored private(set) var coverRejectionsForTest = 0
+    @ObservationIgnored private(set) var coverRegenerationsForTest = 0
+    @ObservationIgnored private(set) var coverFallbacksForTest = 0
+    #endif
     @ObservationIgnored private var stillRequest = 0
+    /// task 240: retarget tokens (one per scheduled deferred retarget; the pending request records its own)
+    @ObservationIgnored private var coverRetargetToken = 0
     /// 지금 프리뷰 항목을 만든 타임라인(자막 제외). 자막만 바뀐 편집을 가려낸다.
     @ObservationIgnored private var appliedVideoSnap: Timeline?
     #if DEBUG
@@ -1672,19 +2009,138 @@ final class ProjectStore {
         previewHost?.editingSubtitle = inlineEdit?.existingID
         previewHost?.setSubtitles(player.currentItem == nil ? [] : snap.renderedSubtitles, durationFrames: snap.durationFrames, fps: Double(settings.fps), item: player.currentItem)
     }
-    /// 재구성이 적용된 뒤: 정지 화면을 내릴 차례면 새 항목이 표시될 준비가 됐을 때 내린다
-    private func releaseStillIfDue(_ g: Int, item: AVPlayerItem) {
+    /// 재구성이 적용된 뒤: 정지 화면을 내릴 차례면 새 항목이 표시될 준비가 됐을 때 내린다.
+    /// 영상 트랙이 없는 항목(소리만, task 225)은 표시 준비가 오지 않으므로 적용 시점에 바로 내린다(덮개는 이미 검정 무대).
+    private func releaseStillIfDue(_ g: Int, item: AVPlayerItem, hasVideo: Bool) {
+        #if DEBUG
+        EditTrace.record("apply.releaseCheck", g: g, item: item, detail: "target=\(stillReleaseGeneration.map(String.init) ?? "nil") hasVideo=\(hasVideo)")
+        #endif
         guard let r = stillReleaseGeneration, g >= r else { return }
         stillReleaseGeneration = nil
+        releasedCover = nil   // task 244
         interactive.end()
-        previewHost?.releaseStill(when: item)
+        if hasVideo { previewHost?.releaseStill(when: item) } else { previewHost?.hideStill(reason: "audioOnly") }
     }
-    /// 정지 화면을 바로 내린다(Esc·프로젝트 교체: 항목은 이미 맞는 상태)
-    private func dropStill() {
+    /// 정지 화면을 바로 내린다(Esc·프로젝트 교체: 항목은 이미 맞는 상태). reason은 DEBUG 기록에만 쓴다(정상 해제 "ready"와 구별).
+    private func dropStill(reason: String = "drop") {
+        #if DEBUG
+        EditTrace.record("cover.drop", detail: "reason=\(reason) pending=\(stillReleaseGeneration != nil) decoding=\(pendingCover.map { "\($0.request)" } ?? "nil")")
+        #endif
+        pendingCover = nil   // task 237: a withdrawn cover request is never activated later
+        releasedCover = nil   // task 244
         stillReleaseGeneration = nil
         interactive.end()
-        previewHost?.hideStill()
+        previewHost?.hideStill(reason: reason)
     }
+
+    // MARK: 편집 재구성의 정지 화면(task 225, 2026-12-06 소유자 승인: Option A)
+    //
+    // Split(영상 클립)·Undo·Redo는 항목을 바꾸는 재구성 동안 새 항목의 첫 프레임이 준비될 때까지 프리뷰가 비었다(T223: 40/40 대리 재현).
+    // 영상 입력이 실제로 바뀐 경우에만 기존 정지 화면 경로(stillRebuild)를 편집 뒤 타임라인으로 쓴다: 편집 뒤 재생 헤드 프레임을 무대에
+    // 띄운 뒤에 다시 만들고, 새 항목이 표시될 준비가 되면 내린다. 자막·Spectrum만 바뀐 편집은 기존 항목 유지 경로 그대로다.
+    // 무대를 띄울 수 없으면(원본 프레임 없음·지원하지 않는 내용·항목 없음) 이전과 같은 재구성으로 간다(그림을 지어내지 않는다).
+
+    // MARK: render-equivalent 편집의 항목 유지(task 246, R-52, 2026-12-08 소유자 승인)
+    //
+    // Split과 그 Undo/Redo처럼 렌더 결과가 같은 편집(Timeline.renderEquivalent: ID만 다르고, 이어지는 같은 조각을 합치면 입력이 같음)은
+    // 설치된 PlayerItem을 그대로 둔다: 재생 중이면 계속 재생하고, 정지 중이면 정지 그대로이며, 정지 화면 덮개·항목 교체·탐색이 없다.
+    // 모델(기록·선택·저장 상태)만 바뀐다. 조건 하나라도 맞지 않으면(재구성·덮개 대기, 이미지 경로, 빈 타임라인, 다른 입력) 기존 경로다.
+    // 설치된 항목의 계획(currentPlan)·Spectrum 분석 타임라인은 이전 것 그대로다 — 둘은 렌더 동등이므로 같은 그림·소리·Spectrum 값을 낸다
+    // (엔진 RenderEquivalenceTests의 프레임·PCM·내보내기 비교, SpectrumTimelineSourceTests의 나눈 소스 값 비교). 다음의 동등하지 않은
+    // 편집은 기존 timelineChanged가 둘 다 새로 만든다.
+
+    /// DEBUG 자체 검사 전용: 참이면 R-52 경로를 쓰지 않는다(G1/G4의 역사적 Split 덮개 계약을 같은 조건으로 계속 시험하기 위해).
+    #if DEBUG
+    @ObservationIgnored var forceHistoricalEditPathForTest = false
+    @ObservationIgnored private(set) var renderEquivalentEditsForTest = 0
+    #endif
+    /// 이 편집 뒤 타임라인 t를 지금 설치된 항목이 그대로 그리는가(보수적: 모르면 false)
+    func previewKeepsItem(for t: Timeline) -> Bool {
+        #if DEBUG
+        if forceHistoricalEditPathForTest { return false }
+        #endif
+        guard t != timeline, gestureBase == nil, !(Self.imageImportEnabled && (InternalImagePreview.containsImages(t) || InternalImagePreview.containsImages(timeline))),
+              let applied = appliedVideoSnap, appliedGeneration == generation, stillReleaseGeneration == nil, pendingCover == nil,
+              imagePlaybackReconstruction == nil, player.currentItem != nil, currentPlan != nil,
+              Timeline.renderEquivalent(timeline, t) else { return false }
+        let snap = t.excludingMedia(missingUsedMedia)
+        guard !snap.isEmpty, supportedProductionTimeline(ProductionContent(t)) != nil else { return false }
+        return Timeline.renderEquivalent(applied, Self.previewVideoInputs(snap))
+    }
+    /// 항목 유지 편집의 적용: 세대·항목·재생 상태·덮개·Spectrum 세션을 건드리지 않고 문서 상태만 갱신한다.
+    private func applyRenderEquivalentEdit(_ op: String) {
+        updateWindowDocumentState()
+        #if DEBUG
+        renderEquivalentEditsForTest += 1
+        EditTrace.record("rebuild.renderEquivalentKept", g: generation, detail: "op=\(op) playing=\(isPlaying) rate=\(player.rate) playhead=\(playhead)")
+        #endif
+    }
+
+    /// 편집 뒤 프리뷰 재구성: 영상 입력이 바뀌었고 정지 화면을 쓸 수 있으면 그 경로, 아니면 기존 재구성
+    private func rebuildPreviewAfterEdit() {
+        let snap = timeline.excludingMedia(missingUsedMedia)
+        if !snap.isEmpty, let applied = appliedVideoSnap, applied != Self.previewVideoInputs(snap), stillRebuild(from: timeline) { return }
+        #if DEBUG
+        EditTrace.record("edit.directRebuild", detail: "empty=\(snap.isEmpty) appliedSnap=\(appliedVideoSnap != nil) videoInputsChanged=\(appliedVideoSnap.map { $0 != Self.previewVideoInputs(snap) } ?? true)")
+        #endif
+        timelineChanged()
+    }
+
+    /// 덮개 최대 유지 시간(소유자 승인 1000 ms, task 225). 안전 상한일 뿐 표시 목표나 성능 수락 기준이 아니다.
+    static let coverRetentionLimitNs: UInt64 = 1_000_000_000
+    /// 지금 걸린 상한(무대 회차, 번호). 같은 무대 회차에는 다시 걸지 않는다(콜백으로 늘어나지 않음).
+    @ObservationIgnored private var coverDeadline: (epoch: Int, token: Int)?
+    @ObservationIgnored private var coverDeadlineToken = 0
+    /// 해제 대기 중인 덮개에 단조 시계(uptime) 상한을 건다. 상한에 닿으면 그 무대 회차가 아직 보이고 끌기가 아닐 때만 내린다("timeout").
+    /// 더 새 무대 회차·새 상한·해제가 있으면 오래된 상한은 아무것도 하지 않는다.
+    private func armCoverDeadline() {
+        guard let host = previewHost, host.isShowingStill else { return }
+        let epoch = host.stageEpoch
+        #if DEBUG
+        if let d = coverDeadline, d.epoch == epoch { EditTrace.record("deadline.armSkipSameEpoch", detail: "token=\(d.token) epoch=\(epoch)") }
+        #endif
+        if let d = coverDeadline, d.epoch == epoch { return }
+        coverDeadlineToken &+= 1
+        let token = coverDeadlineToken
+        coverDeadline = (epoch, token)
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ Self.coverRetentionLimitNs
+        #if DEBUG
+        coverDeadlineArmsForTest += 1
+        EditTrace.record("deadline.arm", detail: "token=\(token) epoch=\(epoch) due=\(deadline)")
+        #endif
+        Task { @MainActor [weak self, weak host] in
+            var now = DispatchTime.now().uptimeNanoseconds
+            while now < deadline {   // 단조 시계: 일찍 깨면 남은 만큼 다시 잔다
+                try? await Task.sleep(nanoseconds: deadline - now)
+                now = DispatchTime.now().uptimeNanoseconds
+            }
+            #if DEBUG
+            EditTrace.record("deadline.fire", detail: Self.deadlineFireDetailForTest(self, host, token: token, epoch: epoch))
+            #endif
+            guard let self, let host, self.coverDeadline?.token == token else { return }
+            self.coverDeadline = nil
+            guard self.previewHost === host, host.isShowingStill, host.stageEpoch == epoch, self.gestureBase == nil else { return }
+            #if DEBUG
+            self.coverTimeoutsForTest += 1
+            EditTrace.record("deadline.timeoutDrop", detail: "token=\(token) epoch=\(epoch)")
+            #endif
+            self.dropStill(reason: "timeout")
+        }
+    }
+    #if DEBUG
+    /// 자체 검사 전용(task 225): 상한을 건 수·상한으로 내린 수
+    @ObservationIgnored private(set) var coverDeadlineArmsForTest = 0
+    @ObservationIgnored private(set) var coverTimeoutsForTest = 0
+    var stillReleasePendingForTest: Bool { stillReleaseGeneration != nil }
+    /// 자체 검사 전용(task 229): 상한이 깬 순간의 판단 조건(바로 아래 guard와 같은 값을 같은 차례에서 읽는다; 상태를 바꾸지 않음)
+    static func deadlineFireDetailForTest(_ store: ProjectStore?, _ host: PlayerNSView?, token: Int, epoch: Int) -> String {
+        let current = store?.coverDeadline?.token
+        let sameHost = store != nil && host != nil && store?.previewHost === host, showing = host?.isShowingStill ?? false
+        let stage = host?.stageEpoch ?? -1, gesture = store?.gestureBase != nil
+        let outcome = store == nil || host == nil ? "released(nil)" : (current != token ? "staleToken" : (sameHost && showing && stage == epoch && !gesture ? "timeout" : "noop"))
+        return "token=\(token) currentToken=\(current.map(String.init) ?? "nil") armedEpoch=\(epoch) stageEpoch=\(stage) showing=\(showing) sameHost=\(sameHost) gesture=\(gesture) outcome=\(outcome)"
+    }
+    #endif
 
     /// 프리뷰 끌기 중: 끌기 시작 상태에서 변형만 바꾼다(기록은 놓을 때 한 단계, Esc는 시작 상태로).
     /// 프리뷰 항목은 바꾸지 않고 무대 레이어의 변형만 바꾼다. 편집 기록(관찰되는 타임라인)도 놓을 때까지 바꾸지 않는다:
@@ -1961,8 +2417,10 @@ final class ProjectStore {
         #endif
         guard timeline != base else { if wasTransform { dropStill() }; updateWindowDocumentState(); previewHost?.spectrumOverlay.refresh(); return }
         if wasTransform, previewHost?.isShowingStill == true || interactive.isActive {
+            releasedCover = nil   // task 244: the Transform stage owns this release wait (no edit cover regeneration)
             stillReleaseGeneration = generation + 1
             interactive.request(timeline.excludingMedia(missingUsedMedia))   // 마지막 위치의 정지 화면(이미 그렸으면 같은 그림)
+            armCoverDeadline()   // task 225: 해제 대기부터 상한
         }
         timelineChanged()
     }
@@ -2048,9 +2506,15 @@ final class ProjectStore {
         catch { statusMessage = "지원 여부를 확인하지 못했습니다: \(error)"; return nil }
     }
     private func rejectUnsupportedContent(_ error: ProductionContent.Unsupported) {
+        #if DEBUG
+        generationReasonForTrace = "rejectUnsupported"
+        #endif
         generation += 1 // Pending planner/seek results cannot publish into this diagnostic state.
         appliedVideoSnap = nil
         currentPlan = nil
+        #if DEBUG
+        diagnosticsDetachCurrentItem("nil:unsupportedContent")
+        #endif
         player.replaceCurrentItem(with:nil)
         previewHost?.setSubtitles([],durationFrames:0,fps:Double(settings.fps),item:nil)
         previewHost?.spectrumOverlay.invalidate(forgetFrame:true)
@@ -2430,19 +2894,26 @@ final class ProjectStore {
             if timeline.durationFrames == 0 {
                 imagePreviewTask?.cancel()
                 pauseForEdit()
+                #if DEBUG
+                generationReasonForTrace = "timelineChanged.imageEmpty"
+                #endif
                 generation += 1; seekToken &+= 1
                 invalidateImageEligibility(.absent)
                 refreshAssets(refreshSpectrum: false)
                 currentPlan = nil; appliedVideoSnap = nil
                 player.currentItem?.cancelPendingSeeks()
+                #if DEBUG
+                diagnosticsDetachCurrentItem("nil:missingMedia")
+                #endif
                 player.replaceCurrentItem(with: nil)
                 previewHost?.setSubtitles([], durationFrames: 0, fps: Double(settings.fps), item: nil)
                 previewHost?.spectrumOverlay.invalidate(forgetFrame: true)
                 appliedGeneration = generation
                 playhead = 0
-                dropStill(); updateWindowDocumentState()
+                dropStill(reason: "image"); updateWindowDocumentState()
                 return
             }
+            if stillReleaseGeneration != nil { dropStill(reason: "image") }   // task 225: 이미지 경로는 정지 화면을 내리지 않으므로 대기 중 덮개를 먼저 내린다
             rebuildInternalImagePreview(); return
         }
         imagePreviewTask?.cancel()
@@ -2451,17 +2922,24 @@ final class ProjectStore {
         guard supportedProductionTimeline(ProductionContent(timeline)) != nil else { return }
         updateWindowDocumentState()
         playhead = min(playhead, timeline.durationFrames)
+        if revalidateCoverForTimelineChange() { return }   // task 240: an unpublished edit cover follows this change now (regenerated once)
+        #if DEBUG
+        generationReasonForTrace = "timelineChanged"
+        #endif
         generation += 1
         // 찾을 수 없는 원본의 클립은 프리뷰에서 빼고(검정·무음) 화면에 따로 표시한다. 편집 상태는 그대로다.
         let g = generation, snap = timeline.excludingMedia(missingUsedMedia), media = mediaByID, s = settings
         guard !snap.isEmpty else {
             previewHost?.spectrumOverlay.invalidate(forgetFrame: true)
             currentPlan = nil
+            #if DEBUG
+            diagnosticsDetachCurrentItem("nil:emptyTimeline")
+            #endif
             player.replaceCurrentItem(with: nil)
             appliedVideoSnap = nil
             previewHost?.setSubtitles([], durationFrames: 0, fps: Double(s.fps), item: nil)
             appliedGeneration = g
-            dropStill()
+            dropStill(reason: "emptyTimeline")
             return
         }
         // Overlay-only edits: preserve the player item when ALL video/audio inputs and full duration match.
@@ -2475,31 +2953,94 @@ final class ProjectStore {
             previewHost?.spectrumOverlay.refresh()
             #if DEBUG
             subtitleOnlyRefreshes += 1
+            EditTrace.record("rebuild.overlayOnly", g: g)
             #endif
             return
         }
         previewHost?.spectrumOverlay.invalidate(forgetFrame: true)
+        #if DEBUG
+        // Task 216 (L-4 D4/D5, `-OTFPreviewDiagnostics` only): item-reconstruction start. The footprint is taken before the start time so
+        // that its own cost stays outside the timed interval. Only timestamps are added below: no await, ordering or cancellation change.
+        let diagRebuildStartFootprint: SharedFramePreviewDiagnostics.Footprint? = SharedFramePreviewDiagnostics.isEnabled ? SharedFramePreviewDiagnostics.physicalFootprint() : nil
+        let diagRebuildStart: UInt64? = SharedFramePreviewDiagnostics.isEnabled ? SharedFramePreviewDiagnostics.now() : nil
+        #endif
+        #if DEBUG
+        EditTrace.record("rebuild.start", g: g, detail: "playhead=\(playhead) releaseTarget=\(stillReleaseGeneration.map(String.init) ?? "nil")")
+        #endif
         Task {
             do {
                 let plan = try await CompositionPlanner.plan(snap, media: media, settings: s)
                 #if DEBUG
+                let diagPlannedAt: UInt64? = diagRebuildStart != nil ? SharedFramePreviewDiagnostics.now() : nil
+                #endif
+                #if DEBUG
                 if let d = self.testRebuildDelay[g] { try? await Task.sleep(nanoseconds: d) }
+                if self.testRebuildFailure.contains(g) { throw NSError(domain: "OTFInjectedRebuildFailureForTest", code: g) }   // task 225 G4
                 #endif
                 guard g == self.generation else {
                     Self.log.debug("stale rebuild dropped")
                     #if DEBUG
                     self.staleRebuildsDropped += 1
+                    EditTrace.record("rebuild.discard", g: g, detail: "stage=plan current=\(self.generation)")
                     #endif
                     return
                 }
+                #if DEBUG
+                // P1(D-051): 플래그가 꺼져 있으면 아무 작업도 하지 않는다(대기 지점도 없음). 켜져 있으면 계획 전체를 적응하고,
+                // 적격하지 않거나 실패하면 이 항목 전체가 기존 video composition을 쓴다(항목 안에서 경로를 바꾸지 않는다).
+                var p1Path: PreviewRenderPath = .legacyFlagDisabled
+                var p1VideoComposition = plan.videoComposition
+                var diagSelectedAt: UInt64?   // task 216: set only when the P1 selection ran and diagnostics are on
+                if Self.productionPreviewP1Enabled && plan.hasVideo {
+                    let selection = await SharedFramePreview.select(plan: plan, enabled: true)
+                    if diagRebuildStart != nil { diagSelectedAt = SharedFramePreviewDiagnostics.now() }
+                    guard g == self.generation else {   // 적응 중에 더 새 편집이 왔다: 오래된 항목·경로를 설치하지 않는다
+                        Self.log.debug("stale P1 selection dropped")
+                        if SharedFramePreviewDiagnostics.isEnabled {
+                            SharedFramePreviewDiagnostics.log.info("stale P1 selection dropped generation=\(g, privacy: .public) current=\(self.generation, privacy: .public) path=\(String(describing: selection.path), privacy: .public)")
+                        }
+                        EditTrace.record("rebuild.discard", g: g, detail: "stage=p1Selection current=\(self.generation)")
+                        self.staleRebuildsDropped += 1
+                        return
+                    }
+                    p1Path = selection.path
+                    p1VideoComposition = selection.videoComposition
+                    if case .legacyAdaptationFailed(let detail) = p1Path { Self.log.error("P1 adaptation failed: \(detail, privacy: .public)") }
+                }
+                #endif
                 self.currentPlan = plan
                 let item = AVPlayerItem(asset: plan.composition)
+                #if DEBUG
+                if plan.hasVideo { item.videoComposition = p1VideoComposition }   // 플래그 꺼짐·부적격·실패: plan.videoComposition 그대로
+                #else
                 if plan.hasVideo { item.videoComposition = plan.videoComposition }   // 소리 파일만 있으면 영상 트랙이 없다(검정)
+                #endif
                 item.audioMix = plan.audioMix   // 오디오 레인 음량(A-014, 내보내기와 같은 믹스)
                 #if DEBUG
                 self.itemCreatedHookForTest?(item, g)   // 진단 전용: 새 항목에 비디오 출력을 붙인다(일반 실행에서는 nil)
                 #endif
+                #if DEBUG
+                self.diagnosticsDetachCurrentItem("replace")
+                EditTrace.record("rebuild.replaceCall", g: g, item: item)   // task 229: immediately before the replacement call (KVO follows)
+                #endif
                 self.player.replaceCurrentItem(with: item)
+                self.previewHost?.noteItemInstalled(item)   // task 225: 표시 준비 사건을 이 설치에 묶는다
+                #if DEBUG
+                EditTrace.record("rebuild.install", g: g, item: item, detail: "path=\(String(describing: p1Path)) hasVideo=\(plan.hasVideo)")
+                let diagInstalledAt: UInt64? = diagRebuildStart != nil ? SharedFramePreviewDiagnostics.now() : nil   // task 216: right after the replacement call
+                self.previewRenderPath = PreviewRenderPathRecord(generation: g, itemID: ObjectIdentifier(item), path: p1Path)   // 실제로 설치한 항목
+                if SharedFramePreviewDiagnostics.isEnabled, let installed = self.installedPreviewRenderPath {   // 실제 설치 상태(지금 항목과 같을 때만)
+                    SharedFramePreviewDiagnostics.log.info("installed item=\(String(UInt(bitPattern: installed.itemID.hashValue), radix: 16), privacy: .public) generation=\(installed.generation, privacy: .public) p1Flag=\(Self.productionPreviewP1Enabled, privacy: .public) hasVideo=\(plan.hasVideo, privacy: .public) path=\(String(describing: installed.path), privacy: .public) t=\(SharedFramePreviewDiagnostics.now(), privacy: .public)")
+                }
+                if let diagRebuildStart, let diagPlannedAt, let diagInstalledAt {   // task 216 (L-4 D4/D5): one line per installed rebuild
+                    let footprint = SharedFramePreviewDiagnostics.physicalFootprint()
+                    let itemHex = String(UInt(bitPattern: ObjectIdentifier(item).hashValue), radix: 16)
+                    let selectNs = diagSelectedAt.map { "\($0 &- diagPlannedAt)" } ?? "none"
+                    let selectedT = diagSelectedAt.map { "\($0)" } ?? "none"
+                    let pathText = String(describing: p1Path)
+                    SharedFramePreviewDiagnostics.log.info("l4 rebuild installed generation=\(g, privacy: .public) item=\(itemHex, privacy: .public) path=\(pathText, privacy: .public) startT=\(diagRebuildStart, privacy: .public) plannedT=\(diagPlannedAt, privacy: .public) selectedT=\(selectedT, privacy: .public) installedT=\(diagInstalledAt, privacy: .public) planNs=\(diagPlannedAt &- diagRebuildStart, privacy: .public) selectNs=\(selectNs, privacy: .public) startToInstallNs=\(diagInstalledAt &- diagRebuildStart, privacy: .public) footprintBytes[start,installed]=[\(diagRebuildStartFootprint?.description ?? "none", privacy: .public),\(footprint.description, privacy: .public)]")
+                }
+                #endif
                 self.appliedVideoSnap = Self.previewVideoInputs(snap)
                 self.previewHost?.setSubtitles(snap.renderedSubtitles, durationFrames: snap.durationFrames, fps: Double(s.fps), item: item)
                 #if DEBUG
@@ -2513,17 +3054,26 @@ final class ProjectStore {
                 }
                 self.previewHost?.subtitleSeekRequested(token: seekToken, frame: frame)
                 let finished = await self.player.seek(to: s.time(frame), toleranceBefore: .zero, toleranceAfter: .zero)
+                #if DEBUG
+                EditTrace.record("rebuild.seekDone", g: g, item: item, detail: "finished=\(finished) frame=\(frame) current=\(g == self.generation)")
+                #endif
                 if g == self.generation {
                     self.appliedGeneration = g
-                    self.releaseStillIfDue(g, item: item)   // 정지 화면은 새 항목이 표시될 준비가 된 뒤에 내린다
+                    #if DEBUG
+                    EditTrace.record("rebuild.applied", g: g, item: item)
+                    #endif
+                    self.releaseStillIfDue(g, item: item, hasVideo: plan.hasVideo)   // 정지 화면은 새 항목이 표시될 준비가 된 뒤에 내린다
                     finishSeek(finished)
                     #if DEBUG
                     if self.pendingPreviewRebuild { self.pendingPreviewRebuild = false; self.timelineChanged() }   // 이전 경로 재현용
                     #endif
                 }
             } catch {
+                #if DEBUG
+                EditTrace.record("rebuild.failure", g: g, detail: "current=\(g == self.generation) error=\(error)")
+                #endif
                 guard g == self.generation else { return }
-                self.dropStill()
+                self.dropStill(reason: "failure")
                 self.statusMessage = "프리뷰를 만들지 못했습니다: \(error)"
             }
         }
@@ -2553,6 +3103,9 @@ final class ProjectStore {
         refreshAssets(refreshSpectrum:false)
         let previous=imagePreviewTask
         previous?.cancel()
+        #if DEBUG
+        generationReasonForTrace = "imagePreviewRebuild"
+        #endif
         pauseForEdit();generation += 1;seekToken &+= 1
         let g=generation,session=projectSession,snap=timeline,media=mediaByID,s=settings,resolved=imageSourceURLs,cache=imagePreviewCache
         appliedVideoSnap=nil;currentPlan=nil
@@ -2762,6 +3315,12 @@ final class ProjectStore {
         }
         if hasPendingSubtitleEdits, frame != playhead { commitInlineEditIfAny() }   // 재생 헤드를 옮기면 글 편집 확정(§44)
         let f = max(0, min(frame, timeline.durationFrames))
+        #if DEBUG
+        EditTrace.record("seek.request", detail: "from=\(playhead) to=\(f) pendingRelease=\(stillReleaseGeneration != nil) showing=\(previewHost?.isShowingStill ?? false) gesture=\(gestureBase != nil)")
+        #endif
+        // task 225: 해제 대기 중인 덮개는 지금 재생 헤드 프레임이다. 다른 프레임으로 가면 덮개가 틀린 프레임이 되므로 내린다(끌기 중 무대는 그대로).
+        // task 244 (S3): an edit cover that still owns the wait (or an unpublished cover, followed below) is regenerated for the latest seek instead.
+        if f != playhead, stillReleaseGeneration != nil, gestureBase == nil, !coverOwnsReleasePendingSeek(to: f) { dropStill(reason: "seek") }
         previewHost?.spectrumOverlay.flushPendingStyleBeforeTransition()
         // 프리뷰 자막 창에 탐색 시작·끝(완료·취소)을 번호와 함께 알린다(§49.6, Codex 검토): 탐색이 끝날 때까지 화면은 이전에 끝난 탐색의 프레임이라
         // 그 프레임과 아직 끝나지 않은 탐색의 프레임에 보이는 자막 그림을 놓지 않는다. 재생 헤드를 바꾸기 전에 알린다(재생 헤드 didSet이 창을 맞춘다).
@@ -2779,6 +3338,7 @@ final class ProjectStore {
         if pauseOwned { previewHost?.spectrumOverlay.claimPauseSeek(token: token, frame: f) }
         previewHost?.subtitleSeekRequested(token: token, frame: f)
         playhead = f
+        coverFollowSeek()   // task 237 (S3b) / task 240 / task 244: an edit cover still being decoded follows this seek (same-turn seeks coalesced; regenerate within the budget of 2, else withdraw)
         nonisolated(unsafe) let seekDone: (Bool) -> Void = { [weak host] finished in
             MainActor.assumeIsolated { host?.subtitleSeekFinished(token: token, frame: f, finished: finished) }
         }
@@ -3298,7 +3858,7 @@ extension ProjectStore {
         colorSession = nil   // 색 조정 세션도 버린다(회차 확인으로 늦은 패널 값이 새 프로젝트를 바꾸지 않음)
         SubtitleRenderer.shared.removeAll()   // 이전 프로젝트의 자막 그림을 놓는다(§49: 캐시는 상한 안이지만 프로젝트를 바꾸면 쓸 일이 없다)
         panelTextCommit = nil   // 정보 패널 글 칸도(칸이 늦게 초점을 잃어도 회차 확인으로 넣지 않음)
-        dropStill()
+        dropStill(reason: "project")
         history = EditHistory(t)
         savedTimeline = t
         LaneZoom.shared.reset()   // 레인 높이는 화면 상태: 새 프로젝트·열기마다 자동 맞춤으로(LANE-VERTICAL-ZOOM-01, 저장하지 않음)
@@ -3358,13 +3918,15 @@ extension ProjectStore {
     /// 안내할 형식 올림: 쓸 형식이 8 또는 11이고, 마지막으로 저장된 형식이 없거나(새 프로젝트의 첫 저장) 그보다 낮을 때 그 형식. 같은 형식·더 낮은 형식으로의 저장은 nil.
     /// 8을 안내받은 프로젝트가 뒤에 11로 올라가면 다시 안내한다(8 < 11). 그 밖의 형식(5·6·7·이미지 9)은 안내 대상이 아니다.
     static func formatUpgradeNeedingWarning(target: Int?, last: Int?) -> Int? {
-        guard let target, target == ProjectFile.spectrumVersion || target == ProjectFile.appearanceVersion else { return nil }
+        // task 246 (R-54): format 12 (Analog Both direction) is announced the same way; 8/11 behaviour unchanged.
+        guard let target, target == ProjectFile.spectrumVersion || target == ProjectFile.appearanceVersion || target == ProjectFile.directionVersion else { return nil }
         if let last, last >= target { return nil }
         return target
     }
     static let formatWarningTitle = "프로젝트 저장 형식 안내"
     static func formatWarningMessage(_ target: Int) -> String {
-        let why = target == ProjectFile.appearanceVersion ? "스펙트럼이 들어 있어" : "자른 소리 클립의 연결 정보나 스펙트럼 레인이 들어 있어"
+        let why = target == ProjectFile.directionVersion ? "Analog 양쪽 번갈아(Both) 방향의 스펙트럼이 들어 있어"
+            : target == ProjectFile.appearanceVersion ? "스펙트럼이 들어 있어" : "자른 소리 클립의 연결 정보나 스펙트럼 레인이 들어 있어"
         return "이 프로젝트는 \(why) 새로운 저장 형식(형식 \(target))으로 저장됩니다. 이전 버전의 ON THE FRAME에서는 열리지 않을 수 있습니다.\n\n원본 미디어는 바뀌지 않습니다. \"취소\"를 누르면 아무것도 저장하지 않습니다."
     }
     /// 안내 시트. 처리는 시트가 완전히 사라진 뒤에 잇는다(저장 패널을 시트 처리기 안에서 띄우지 않게 — afterSheetSettles 주석 참조).

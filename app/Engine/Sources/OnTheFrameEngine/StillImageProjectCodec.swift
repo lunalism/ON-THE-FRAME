@@ -63,7 +63,7 @@ enum StillImageProjectCodec {
         let subtitles: [SubtitleItem]?
         let spectra: [SpectrumItem]?
         init(_ p: Model.Project, projectURL: URL?) {
-            format=ProjectFile.format;version=p.spectra?.isEmpty == false ? ProjectFile.appearanceVersion : 9;projectID=p.projectID;settings=p.settings;durationFrames=p.durationFrames;lanes=p.lanes
+            format=ProjectFile.format;version=p.spectra?.isEmpty == false ? ProjectFile.spectraVersion(p.spectra) : 9;projectID=p.projectID;settings=p.settings;durationFrames=p.durationFrames;lanes=p.lanes
             media=p.media.map { e in
                 let relative=projectURL.map { ProjectFile.relative(URL(fileURLWithPath:e.ref.path),from:$0.deletingLastPathComponent().standardizedFileURL) } ?? e.relativePath
                 return Entry(ref:Reference(e.ref),relativePath:relative,bookmark:e.bookmark)
@@ -71,14 +71,14 @@ enum StillImageProjectCodec {
             videoClips=p.videoClips;audioClips=p.audioClips;subtitles=p.subtitles;spectra=p.spectra
         }
         var project: Model.Project {
-            var p=Model.Project(.init(format:format,version:(spectra?.isEmpty == false ? ProjectFile.appearanceVersion : 8),projectID:projectID,settings:settings,durationFrames:durationFrames,lanes:lanes,media:[],videoClips:videoClips,audioClips:audioClips,subtitles:subtitles,spectra:spectra))
+            var p=Model.Project(.init(format:format,version:(spectra?.isEmpty == false ? ProjectFile.spectraVersion(spectra) : 8),projectID:projectID,settings:settings,durationFrames:durationFrames,lanes:lanes,media:[],videoClips:videoClips,audioClips:audioClips,subtitles:subtitles,spectra:spectra))
             p.media=media.map {.init(ref:$0.ref.value,relativePath:$0.relativePath,bookmark:$0.bookmark)};return p
         }
     }
     private struct Header: Decodable { let format: String; let version: Int }
     static func version(for project: Model.Project) throws -> Int {
         try project.validate()
-        if project.spectra?.isEmpty == false { return ProjectFile.appearanceVersion }
+        if project.spectra?.isEmpty == false { return ProjectFile.spectraVersion(project.spectra) }
         if project.media.contains(where:{$0.ref.kind == .stillImage}) {return 9}
         let (timeline,_)=try ProjectFile.decode(JSONEncoder().encode(project.temporalDocument()))
         return ProjectFile.version(for:timeline)

@@ -167,8 +167,11 @@ enum ShortcutSelfTest {
         await key(51, "\u{7f}", [], w)
         await key(51, "\u{7f}", [], w, isRepeat: true)
         let removed = before.clips[1]
+        // task 246 (R-53): the gap stays when content remains after it; a trailing one is not kept (expected value from the engine edit)
+        let liftExpected = try? before.lifting(clip: removed.id)
         check("delete.liftOnceLeavesGap", s.timeline.clips.count == before.clips.count - 1 && s.history.undoDepth == depth + 1
-              && s.durationFrames == before.durationFrames && s.timeline.gaps.contains(removed.start..<removed.end)
+              && s.durationFrames == liftExpected?.durationFrames
+              && (removed.end >= (liftExpected?.durationFrames ?? 0) || s.timeline.gaps.contains(removed.start..<removed.end))
               && Array(s.timeline.starts) == before.clips.filter { $0.id != removed.id }.map(\.start), "\(s.timeline.gaps)")
         await key(6, "z", [.command], w)
         check("delete.undo", s.timeline == before)

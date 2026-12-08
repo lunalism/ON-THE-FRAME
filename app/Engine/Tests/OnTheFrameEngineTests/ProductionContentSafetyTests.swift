@@ -47,7 +47,11 @@ final class ProductionContentSafetyTests: XCTestCase {
     func testImageFreeIsolatedAdapterAndNormalReaderRemainLegacy() throws {
         let p = ImageModelFixture.base(), content = try ProductionContent(isolated:p)
         XCTAssertEqual(try content.supportedTimeline().durationFrames,p.durationFrames)
-        var doc = p.temporalDocument(); doc.version=9
-        XCTAssertThrowsError(try ProjectFile.decode(JSONEncoder().encode(doc))) { XCTAssertEqual($0 as? ProjectFile.LoadError,.newerVersion(9)) }
+        // Task 161: written when ProjectFile.currentVersion was 8, so 9 was "newer". The normal reader must still reject a future format
+        // (derived, not a fixed number) and must still reject the isolated format 9 (ProjectFile.swift: `v == 9` → unsupportedVersion).
+        var doc = p.temporalDocument(); doc.version=ProjectFile.currentVersion+1
+        XCTAssertThrowsError(try ProjectFile.decode(JSONEncoder().encode(doc))) { XCTAssertEqual($0 as? ProjectFile.LoadError,.newerVersion(ProjectFile.currentVersion+1)) }
+        doc.version=9
+        XCTAssertThrowsError(try ProjectFile.decode(JSONEncoder().encode(doc))) { XCTAssertEqual($0 as? ProjectFile.LoadError,.unsupportedVersion(9)) }
     }
 }

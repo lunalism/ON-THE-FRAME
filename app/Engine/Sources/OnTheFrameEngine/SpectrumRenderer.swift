@@ -23,7 +23,7 @@ extension SpectrumRequestTiming {
 /// 모양(1920×1080 기준 단위 — 캔버스에 비례: x는 너비/1920, y·높이·두께는 높이/1080)
 package struct SpectrumStyle: Sendable, Equatable {
     package enum Mode: Sendable, Equatable { case digital, analog }
-    package enum Sides: Sendable, Equatable { case above, mirrored, below }
+    package enum Sides: Sendable, Equatable { case above, mirrored, below, alternating }
     package var start: CGPoint, end: CGPoint
     package var maxHeight: Double, thickness: Double
     package var mode: Mode, sides: Sides
@@ -119,6 +119,16 @@ package enum SpectrumGeometry {
             ctx.fillPath()
         case .analog:
             ctx.setStrokeColor(color); ctx.setLineWidth(th); ctx.setLineJoin(.round); ctx.setLineCap(.round)
+            if s.sides == .alternating {
+                // task 246 (R-54): one connected polyline; band i is drawn on the + side for even i and the − side for odd i (actual band
+                // heights, no smoothing). A zero height lies on the baseline, so silence is a flat line.
+                for (i, (p, hh)) in zip(g.points, hs).enumerated() {
+                    let q = pt(p, (i % 2 == 0 ? 1 : -1) * hh)
+                    if i == 0 { ctx.move(to: q) } else { ctx.addLine(to: q) }
+                }
+                ctx.strokePath()
+                return
+            }
             for sign in (s.sides == .mirrored ? [1.0, -1.0] : (s.sides == .above ? [1.0] : [-1.0])) as [CGFloat] {
                 for (i, (p, hh)) in zip(g.points, hs).enumerated() { if i == 0 { ctx.move(to: pt(p, sign * hh)) } else { ctx.addLine(to: pt(p, sign * hh)) } }
             }

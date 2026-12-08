@@ -78,6 +78,7 @@ import OnTheFrameEngine
             case .windowMs: draft.windowMs = text
             case .offsetMs: draft.offsetMs = text
             case .hueInterpolationDegrees: draft.hueInterpolationDegrees = text
+            case .floorDB: draft.floorDB = text
             }
             guard let value = try? draft.style(from: style) else { return }
             _ = store.updateSpectrumLiveStyle(id, style: value, project: store.projectSession,
@@ -458,10 +459,11 @@ import OnTheFrameEngine
                 selectionRevision: x.store.spectrumSelectionRevision, generation: x.store.generation)
             check(property.rawValue + ".explicit Apply allowed", error == nil && x.style == candidate, "")
             x.store.undo()
-            for restricted in ["floor", "alpha"] {
+            // task 246 (R-54): the dB floor became an owner-approved editable field; the still-restricted examples are softness and alpha.
+            for restricted in ["softness", "alpha"] {
                 var denied = legacy
                 switch restricted {
-                case "floor": denied.floorDB -= 1
+                case "softness": denied.softnessPercent += 1
                 default: denied.alpha -= 1
                 }
                 let before = x.store.timeline, depth = x.store.history.undoDepth

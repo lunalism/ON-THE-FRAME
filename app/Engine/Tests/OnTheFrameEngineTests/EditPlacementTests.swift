@@ -25,13 +25,20 @@ final class EditPlacementTests: XCTestCase {
         let t0 = try base().appending(media: ma, videoLane: v1, audioLane: a1)
         XCTAssertEqual(rows(t0, v1), [[0, 100]]); XCTAssertEqual(rows(t0, a1), [[0, 100]])
         // 이전 동작 재현: 일반 삭제 뒤 길이 100이 남은 상태에서 끝에 리플 삽입하면 100에서 시작했다
-        let lifted = try t0.lifting(clip: t0.clips[0].id)
+        // task 246 (R-53, D-020 개정): 일반 삭제는 이제 끝 길이를 남기지 않는다(이전 기대: 길이 100, 삽입 시작 100)
+        let liftedNow = try t0.lifting(clip: t0.clips[0].id)
+        XCTAssertTrue(liftedNow.isEmpty); XCTAssertEqual(liftedNow.durationFrames, 0)
+        XCTAssertEqual(try liftedNow.inserting(media: mb).clips.map(\.start), [0])
+        let tNow = try liftedNow.appending(media: mb, videoLane: v1, audioLane: a1)
+        XCTAssertEqual(rows(tNow, v1), [[0, 60]]); XCTAssertEqual(tNow.durationFrames, 60)
+        // 이전 규칙으로 저장된 프로젝트(길이 100이 남은 빈 타임라인)는 그대로 다룬다
+        let lifted = Timeline(clips: liftedNow.clips, audioClips: liftedNow.audioClips, lanes: liftedNow.lanes, media: liftedNow.media, mediaFrames: liftedNow.mediaFrames, mediaHasAudio: liftedNow.mediaHasAudio, mediaHasVideo: liftedNow.mediaHasVideo, durationFrames: 100)
         XCTAssertTrue(lifted.isEmpty); XCTAssertEqual(lifted.durationFrames, 100)
         XCTAssertEqual(try lifted.inserting(media: mb).clips.map(\.start), [100])
         // 새 추가: 0
         let t1 = try lifted.appending(media: mb, videoLane: v1, audioLane: a1)
         XCTAssertEqual(rows(t1, v1), [[0, 60]]); XCTAssertEqual(rows(t1, a1), [[0, 60]])
-        XCTAssertEqual(t1.durationFrames, 100)   // 길이는 줄이지 않는다(일반 삭제 규칙 그대로)
+        XCTAssertEqual(t1.durationFrames, 100)   // 이미 있던 끝 길이는 줄이지 않는다(열 때·편집 때 고치지 않음)
     }
 
     /// 채운 타임라인: 고른 레인 쌍의 마지막 끝 뒤. 다른 레인이 더 길어도 그 끝을 쓰지 않는다. 기존 빈틈은 그대로.

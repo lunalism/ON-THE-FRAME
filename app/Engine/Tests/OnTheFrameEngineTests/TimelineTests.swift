@@ -114,12 +114,13 @@ final class TimelineTests: XCTestCase {
         XCTAssertNil(mid.source(atFrame: 130)); XCTAssertEqual(mid.source(atFrame: 160)?.frame, 0)
         let first = try t.lifting(clip: ids[0])
         XCTAssertEqual(first.starts, [100, 160]); XCTAssertEqual(first.durationFrames, 260); XCTAssertEqual(first.gaps, [0..<100])
+        // task 246 (R-53, D-020 개정): 마지막 클립 일반 삭제는 끝 빈틈을 남기지 않는다(이전 기대: 길이 260, 빈틈 [160,260))
         let last = try t.lifting(clip: ids[2])
-        XCTAssertEqual(last.starts, [0, 100]); XCTAssertEqual(last.durationFrames, 260); XCTAssertEqual(last.gaps, [160..<260])
-        XCTAssertEqual(last.lastValidFrame, 259)                         // 끝 프레임은 빈틈(검정 유지)
+        XCTAssertEqual(last.starts, [0, 100]); XCTAssertEqual(last.durationFrames, 160); XCTAssertEqual(last.gaps, [])
+        XCTAssertEqual(last.lastValidFrame, 159)
         let only = try base.inserting(media: ma)
         let onlyLifted = try only.lifting(clip: only.clips[0].id)
-        XCTAssertTrue(onlyLifted.isEmpty); XCTAssertEqual(onlyLifted.durationFrames, 100); XCTAssertEqual(onlyLifted.gaps, [0..<100])
+        XCTAssertTrue(onlyLifted.isEmpty); XCTAssertEqual(onlyLifted.durationFrames, 0); XCTAssertEqual(onlyLifted.gaps, [])   // task 246 (R-53): 이전 100, [0,100)
         // 원본 구간·클립 id는 그대로
         XCTAssertEqual(mid.clips[1], t.clips[2])
     }
@@ -136,8 +137,8 @@ final class TimelineTests: XCTestCase {
         // 마지막·유일한 클립 리플 삭제: 길이가 그만큼 줄어든다
         let only = try base.inserting(media: mb)
         XCTAssertEqual(try only.rippleDeleting(clip: only.clips[0].id).durationFrames, 0)
-        let trailing = try t.lifting(clip: ids[1]).rippleDeleting(clip: ids[2])   // A@0, 빈틈 [100,160)
-        XCTAssertEqual(trailing.durationFrames, 160); XCTAssertEqual(trailing.gaps, [100..<160])
+        let trailing = try t.lifting(clip: ids[1]).rippleDeleting(clip: ids[2])   // A@0; 빈틈 [100,160)은 끝이 되어 남지 않는다
+        XCTAssertEqual(trailing.durationFrames, 100); XCTAssertEqual(trailing.gaps, [])   // task 246 (R-53): 이전 160, [100,160)
     }
 
     func testUndoRedoRestoresExactGapsInOneStep() throws {
@@ -167,7 +168,10 @@ final class TimelineTests: XCTestCase {
         // 삽입: 빈틈 뒤 클립의 시작에 끼우면 빈틈은 그 앞에 남고 뒤가 밀린다. 끝에 추가하면 끝 빈틈 뒤에 붙는다.
         let ins = try g.inserting(media: mb, at: 1)
         XCTAssertEqual(ins.starts, [0, 160, 220]); XCTAssertEqual(ins.gaps, [100..<160]); XCTAssertEqual(ins.durationFrames, 320)
-        let tail = try t.lifting(clip: ids[2])                           // 끝 빈틈 [160,260)
+        let lifted = try t.lifting(clip: ids[2])                         // task 246 (R-53): 끝 빈틈 없음 → 끝(160)에 붙는다
+        let appNew = try lifted.inserting(media: mb)
+        XCTAssertEqual(appNew.starts, [0, 100, 160]); XCTAssertEqual(appNew.gaps, []); XCTAssertEqual(appNew.durationFrames, 220)
+        let tail = Timeline(clips: lifted.clips, audioClips: lifted.audioClips, lanes: lifted.lanes, media: lifted.media, mediaFrames: lifted.mediaFrames, mediaHasAudio: lifted.mediaHasAudio, mediaHasVideo: lifted.mediaHasVideo, durationFrames: 260)   // 이전 규칙으로 저장된 끝 빈틈 [160,260)
         let app = try tail.inserting(media: mb)
         XCTAssertEqual(app.starts, [0, 100, 260]); XCTAssertEqual(app.gaps, [160..<260]); XCTAssertEqual(app.durationFrames, 320)
         // 트림(리플): 빈틈 앞 클립 끝을 줄이면 빈틈은 유지되고 뒤 클립이 당겨진다
@@ -176,9 +180,9 @@ final class TimelineTests: XCTestCase {
         let ts = try g.trimmingStart(clip: ids[2], by: 10)               // 시작 위치 고정, 원본 앞을 자름
         XCTAssertEqual(ts.starts, [0, 160]); XCTAssertEqual(ts.clips[1].sourceIn, 10); XCTAssertEqual(ts.durationFrames, 250)
         // 이동: 원래 구간을 닫고(리플) 대상 지점에 끼운다. 다른 빈틈은 유지. 제자리 이동은 그대로.
-        let mv = try g.moving(clip: ids[2], toIndex: 0)                  // A'@0, A@100, 빈틈 [200,260)
-        XCTAssertEqual(mv.clips.map(\.id), [ids[2], ids[0]]); XCTAssertEqual(mv.starts, [0, 100]); XCTAssertEqual(mv.gaps, [200..<260])
-        XCTAssertEqual(mv.durationFrames, 260)
+        let mv = try g.moving(clip: ids[2], toIndex: 0)                  // A'@0, A@100 (task 246 R-53: 끝 빈틈 [200,260)은 남지 않는다)
+        XCTAssertEqual(mv.clips.map(\.id), [ids[2], ids[0]]); XCTAssertEqual(mv.starts, [0, 100]); XCTAssertEqual(mv.gaps, [])
+        XCTAssertEqual(mv.durationFrames, 200)
         XCTAssertEqual(try g.moving(clip: ids[0], toIndex: 1), g)
         // 모든 결과는 겹침 없음·원본 범위 안
         for x in [g, sp, ins, app, tr, ts, mv] { XCTAssertTrue(x.isValid) }

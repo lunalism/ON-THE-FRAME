@@ -66,7 +66,9 @@ final class InputCompatibilityTests: XCTestCase {
         t = try t.splitting(clip: t.clips[3].id, atFrame: t.clips[3].start + 66)   // V[0,66), V[66,120): 멈춤(63~71) 안에서 자름
         t = try t.moving(clip: t.clips[4].id, toIndex: 1)                      // P, V[66,120), N…, V[0,66), F, H
         t = try t.trimmingStart(clip: t.clips[6].id, by: 9)                    // H[9,60) 51
-        t = try t.lifting(clip: t.clips[6].id)                                 // 마지막 H 일반 삭제 → 끝 빈틈 51
+        t = try t.lifting(clip: t.clips[6].id)                                 // 마지막 H 일반 삭제
+        XCTAssertEqual(t.durationFrames, 87 + 54 + 45 + 68 + 66 + 60)         // task 246 (R-53): 끝 빈틈을 남기지 않는다
+        t = Timeline(clips: t.clips, audioClips: t.audioClips, lanes: t.lanes, media: t.media, mediaFrames: t.mediaFrames, mediaHasAudio: t.mediaHasAudio, mediaHasVideo: t.mediaHasVideo, durationFrames: 87 + 54 + 45 + 68 + 66 + 60 + 51)   // 끝 빈틈 51 채움 시험은 이전 규칙으로 저장된 길이로 유지
         XCTAssertTrue(t.isValid)
         XCTAssertEqual(t.clips.map(\.length), [87, 54, 45, 68, 66, 60])
         XCTAssertEqual(t.durationFrames, 87 + 54 + 45 + 68 + 66 + 60 + 51)

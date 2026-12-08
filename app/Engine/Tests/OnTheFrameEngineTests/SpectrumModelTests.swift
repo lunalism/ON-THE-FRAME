@@ -399,7 +399,7 @@ final class SpectrumModelTests: XCTestCase {
         XCTAssertEqual(removed.subtitles, original.subtitles); XCTAssertEqual(removed.mediaCatalog, original.mediaCatalog)
         XCTAssertEqual(removed.spectrumSourceState(try XCTUnwrap(removed.spectrum(ids[2]))), .ok)
         XCTAssertTrue(removed.isValid)
-        let parent = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["OTF_MODEL03_RUN"]))
+        let parent = ProcessInfo.processInfo.environment["OTF_MODEL03_RUN"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory   // sibling fallback (ProjectPersistenceTests); dir below is unique; test still runs in full
         let dir = parent.appendingPathComponent("lane-delete-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         func saveAndReopen(_ timeline: Timeline, _ name: String) throws {
@@ -654,7 +654,8 @@ final class SpectrumModelTests: XCTestCase {
             var a = j["audioClips"] as! [[String: Any]]; a[0]["origin"] = UUID().uuidString; j["audioClips"] = a
         }
         XCTAssertThrowsError(try ProjectFile.decode(injected)) { e in guard case .invalid = e as? ProjectFile.LoadError else { return XCTFail("\(e)") } }
-        XCTAssertThrowsError(try ProjectFile.decode(mutated(d1) { $0["version"] = 12 })) { XCTAssertEqual($0 as? ProjectFile.LoadError, .newerVersion(12)) }
+        // task 246 (R-54): format 12 became current (Analog Both); the first unknown version is now 13
+        XCTAssertThrowsError(try ProjectFile.decode(mutated(d1) { $0["version"] = 13 })) { XCTAssertEqual($0 as? ProjectFile.LoadError, .newerVersion(13)) }
         // 형식 8 안의 잘못된 값: 스펙트럼 모양, 영상 클립 계보, 스펙트럼이 다른 종류 레인에
         XCTAssertThrowsError(try ProjectFile.decode(mutated(d1) { j in
             var s = j["spectra"] as! [[String: Any]]; var st = s[0]["style"] as! [String: Any]; st["thicknessMilli"] = 0; s[0]["style"] = st; j["spectra"] = s

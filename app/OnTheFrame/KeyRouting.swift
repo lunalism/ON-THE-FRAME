@@ -120,11 +120,20 @@ enum KeyRouting {
         let token = (e.timestamp, e.keyCode, e.type.rawValue)
         if let l = lastHandled, l == token {
             KeyTrace.decision("alreadyHandled@\(layer)", e)
+            #if DEBUG
+            EditTrace.key(e, layer: layer, result: "already")   // task 229
+            #endif
             return true
         }
+        #if DEBUG
+        EditTrace.key(e, layer: layer, result: "begin")   // task 229
+        #endif
         let consumed = handle(e, store: store) == nil
         if consumed { lastHandled = token }
         KeyTrace.decision(consumed ? "handled@\(layer)" : "passed@\(layer)", e)
+        #if DEBUG
+        EditTrace.key(e, layer: layer, result: consumed ? "consumed" : "passed")
+        #endif
         store.refreshFocus()
         return consumed
     }

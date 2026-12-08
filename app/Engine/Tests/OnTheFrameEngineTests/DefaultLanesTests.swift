@@ -98,7 +98,7 @@ final class DefaultLanesTests: XCTestCase {
         XCTAssertEqual(rows(h.timeline, v2), [[40, 0, 100]]); XCTAssertEqual(rows(h.timeline, a2), [[40, 0, 100]])
         XCTAssertTrue(rows(h.timeline, v3).isEmpty && rows(h.timeline, a3).isEmpty)
         let moved = h.timeline
-        // 일반 삭제(빈틈 남김): 쌍이 함께 지워지고 레인 여섯은 그대로, 길이도 그대로
+        // 일반 삭제(빈틈 남김): 쌍이 함께 지워지고 레인 여섯은 그대로, 길이도 그대로(남은 V1 [120,150)이 끝; task 246 R-53에서도 같다)
         h.apply(try h.timeline.lifting(clip: vid), focus: nil)
         XCTAssertNil(h.timeline.clip(vid)); XCTAssertNil(h.timeline.clip(aud))
         XCTAssertEqual(h.timeline.lanes.map(\.id), [v3, v2, v1, a1, a2, a3])

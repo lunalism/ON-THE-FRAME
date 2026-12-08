@@ -208,7 +208,7 @@ extension Timeline {
     /// 일반 삭제: 빈틈을 남긴다(다른 항목 위치·타임라인 길이 그대로).
     public func liftingSubtitle(_ id: UUID) throws -> Timeline {
         guard subtitle(id) != nil else { throw EditError.unknownClip }
-        return rebuilt(subtitles: subtitles.filter { $0.id != id })
+        return rebuilt(subtitles: subtitles.filter { $0.id != id }).endAdjusted(from: self)   // task 246 (R-53)
     }
     /// 리플 삭제: 자막 구간을 모든 레인에서 닫는다. 그 구간에 다른 클립·자막이 걸치면 거부한다.
     public func rippleDeletingSubtitle(_ id: UUID) throws -> Timeline {

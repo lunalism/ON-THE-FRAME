@@ -118,25 +118,64 @@ public enum CompositionPlanner {
                 instructions.append(blackInstruction(g))
             }
             cursor = seg.end
-            var layers: [AVVideoCompositionLayerInstruction] = []
+            // task 246 (timeline end policy, owner approval 2026-12-08): at the exact timeline end the player shows the composition at time
+            // D = durationFrames. A track segment that ends at D maps D to the source time just past the cut, so the frame AFTER the last
+            // timeline frame was shown (G4 S2b, P1 and legacy). For the segment that ends at D, the last timeline frame is inserted as its own
+            // source span [S, S + δ) stretched to exactly one frame, with δ inside the source sample that holds S. Every frame time
+            // 0…D−1 still maps to the same source time as before (identical rendered frames), the composition and track durations stay D
+            // (export duration and frame count unchanged), and time D now maps inside the last frame's sample. The last frame also gets its
+            // own instruction so each instruction lies in one track segment (the P1 adapter's rule). If δ cannot be established for every
+            // layer, the segment is built exactly as before.
+            let one = settings.time(1)
+            var endSpans: [CMTime]? = nil
+            if seg.end == t.durationFrames, seg.end - seg.start >= 1 {
+                var spans: [CMTime] = []
+                for c in seg.layers {
+                    let (_, v, _, vr, _) = try await load(c.mediaID)
+                    guard let v, let vr, let sp = await Self.endFrameSourceSpan(v, lastFrameSource: vr.start + settings.time(c.sourceIn) + r.duration - one, frame: one) else { spans = []; break }
+                    spans.append(sp)
+                }
+                if spans.count == seg.layers.count, !spans.isEmpty { endSpans = spans }
+            }
+            let head = endSpans == nil ? r : CMTimeRange(start: r.start, duration: r.duration - one)
+            let tail = CMTimeRange(start: r.end - one, duration: one)
+            var layers: [AVVideoCompositionLayerInstruction] = [], tailLayers: [AVVideoCompositionLayerInstruction] = []
             for (d, c) in seg.layers.enumerated() {
                 guard let m = media[c.mediaID] else { throw PlanError.missingMedia(c.mediaID) }
                 let (_, v, _, vr, _) = try await load(c.mediaID)
                 guard let v, let vr else { throw PlanError.insertFailed("no video in \(m.name)") }
                 let tr = try track(d)
                 if seg.start > cursors[d] { tr.insertEmptyTimeRange(CMTimeRange(start: settings.time(cursors[d]), duration: settings.time(seg.start - cursors[d]))) }
-                let src = CMTimeRange(start: vr.start + settings.time(c.sourceIn), duration: r.duration)
-                do { try tr.insertTimeRange(src, of: v, at: r.start) } catch { throw PlanError.insertFailed("video \(m.name): \(error.localizedDescription)") }
+                let src = CMTimeRange(start: vr.start + settings.time(c.sourceIn), duration: head.duration)
+                if head.duration > .zero { do { try tr.insertTimeRange(src, of: v, at: r.start) } catch { throw PlanError.insertFailed("video \(m.name): \(error.localizedDescription)") } }
+                let transform = layerTransform(m, c.effectiveTransform, render: settings.renderSize)
+                if let spans = endSpans {
+                    let last = CMTimeRange(start: src.end, duration: spans[d])
+                    do { try tr.insertTimeRange(last, of: v, at: tail.start) } catch { throw PlanError.insertFailed("video end \(m.name): \(error.localizedDescription)") }
+                    tr.scaleTimeRange(CMTimeRange(start: tail.start, duration: spans[d]), toDuration: one)
+                    let tl = AVMutableVideoCompositionLayerInstruction(assetTrack: tr)
+                    tl.setTransform(transform, at: tail.start)
+                    tailLayers.append(tl)
+                }
                 cursors[d] = seg.end
                 let li = AVMutableVideoCompositionLayerInstruction(assetTrack: tr)
-                li.setTransform(layerTransform(m, c.effectiveTransform, render: settings.renderSize), at: r.start)
+                li.setTransform(transform, at: r.start)
                 layers.append(li)
             }
-            let ins = AVMutableVideoCompositionInstruction()
-            ins.timeRange = r
-            ins.backgroundColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
-            ins.layerInstructions = layers
-            instructions.append(ins)
+            if head.duration > .zero {
+                let ins = AVMutableVideoCompositionInstruction()
+                ins.timeRange = head
+                ins.backgroundColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+                ins.layerInstructions = layers
+                instructions.append(ins)
+            }
+            if endSpans != nil {
+                let ti = AVMutableVideoCompositionInstruction()
+                ti.timeRange = tail
+                ti.backgroundColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
+                ti.layerInstructions = tailLayers
+                instructions.append(ti)
+            }
         }
         // 끝 빈틈(영상 클립이 하나도 없으면 전체): 영상이 있는 원본의 프레임 단위 구간으로 채우고 레이어 없는 검정 지시로 가린다
         var hasVideo = cursor >= t.durationFrames
@@ -206,30 +245,57 @@ public enum CompositionPlanner {
             for (r, shaped) in groups.sorted(by: { $0.key < $1.key }) { for clips in volumeTracks(shaped, lane: lane) {
                 guard let at = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw PlanError.insertFailed("audio track") }
                 var cursor = CMTime.zero, has = false
+                // task 247 (R-52): a clip that is an exact continuation of the previous clip on this track (`continues`: same media, timeline
+                // and source contiguous, same volume and mute, no fade at the joint — the pieces a Split makes) extends the previous source
+                // insert instead of being inserted separately, and its equal constant volume ramp at the joint is joined too. A split clip then
+                // plans the same audio inputs as the unsplit clip. Every other neighbour is planned exactly as before. `pending` is flushed
+                // before any other insert or silence. `.off` (one insert per clip, the output before task 247) is kept for comparison tests.
+                let joins = Self.soundJoin == .continuation
+                var joints: Set<Int> = []
+                var prevClip: Clip?
+                var pending: (media: UUID, src: CMTimeRange, at: CMTime, track: AVAssetTrack, name: String)?
+                func flush() throws {
+                    guard let p = pending else { return }
+                    do { try at.insertTimeRange(p.src, of: p.track, at: p.at) } catch { throw PlanError.insertFailed("audio \(p.name): \(error.localizedDescription)") }
+                    pending = nil
+                }
+                func silence(_ range: CMTimeRange) async throws {
+                    guard range.duration > .zero else { return }
+                    try flush(); try await fillSilence(at, range, shape: r)
+                }
                 for c in clips {
                     let m = media[c.mediaID]!
                     let (_, _, au, vr, ar) = try await load(c.mediaID)
                     let at0 = settings.time(c.start)
-                    try await fillSilence(at, CMTimeRange(start: cursor, end: at0), shape: r)
+                    try await silence(CMTimeRange(start: cursor, end: at0))
                     cursor = at0 + settings.time(c.length)
-                    guard let au, let ar, let base = (vr ?? ar)?.start else { try await fillSilence(at, CMTimeRange(start: at0, end: cursor), shape: r); continue }
+                    guard let au, let ar, let base = (vr ?? ar)?.start else { try await silence(CMTimeRange(start: at0, end: cursor)); prevClip = nil; continue }
                     let src = CMTimeRange(start: base + settings.time(c.sourceIn), duration: settings.time(c.length))
                     // 원본 소리가 덮는 부분만 넣고 나머지는 무음(소리 파일의 마지막 부분 프레임 포함)
                     let inter = src.intersection(ar)
-                    guard inter.duration > .zero else { try await fillSilence(at, CMTimeRange(start: at0, end: cursor), shape: r); continue }
+                    guard inter.duration > .zero else { try await silence(CMTimeRange(start: at0, end: cursor)); prevClip = nil; continue }
                     let lead = inter.start - src.start
-                    try await fillSilence(at, CMTimeRange(start: at0, duration: lead), shape: r)
-                    do { try at.insertTimeRange(inter, of: au, at: at0 + lead) } catch { throw PlanError.insertFailed("audio \(m.name): \(error.localizedDescription)") }
-                    try await fillSilence(at, CMTimeRange(start: at0 + lead + inter.duration, end: cursor), shape: r)
+                    try await silence(CMTimeRange(start: at0, duration: lead))
+                    if joins, let p = pending, let pc = prevClip, Self.continues(pc, c), p.media == c.mediaID, p.src.end == inter.start, p.at + p.src.duration == at0 + lead {
+                        pending = (p.media, CMTimeRange(start: p.src.start, end: inter.end), p.at, p.track, p.name)
+                        joints.insert(c.start)
+                    } else {
+                        try flush()
+                        pending = (c.mediaID, inter, at0 + lead, au, m.name)
+                    }
+                    if !joins { try flush() }
+                    try await silence(CMTimeRange(start: at0 + lead + inter.duration, end: cursor))
+                    prevClip = c
                     has = true
                 }
+                try flush()
                 if !has { comp.removeTrack(at); continue }
                 anyAudio = true
                 // 음량이 100%여도 매개변수를 넣는다: 오디오 믹스가 없으면 AVAssetExportSession이 소리 트랙마다 따로(섞지 않고) 써서
                 // 흔한 재생기는 첫 트랙만 들린다(2026-10-11 관찰). 믹스가 있으면 모든 트랙을 소리 트랙 하나로 섞는다.
                 // 클립 음량·음소거·페이드(2026-10-11): 레인 음량 × 클립 음량 × 페이드 모양을 클립마다 선형 경사로 넣는다(volumeRamps).
                 let p = AVMutableAudioMixInputParameters(track: at)
-                let ramps = volumeRamps(clips, lane: lane)
+                let ramps = joins ? joinedConstantRamps(volumeRamps(clips, lane: lane), at: joints) : volumeRamps(clips, lane: lane)
                 p.setVolume(Float(ramps.first?.from ?? 0), at: .zero)
                 for r in ramps {
                     p.setVolumeRamp(fromStartVolume: Float(r.from), toEndVolume: Float(r.to),
@@ -249,6 +315,26 @@ public enum CompositionPlanner {
                                   subtitles: t.renderedSubtitles, spectra: t.spectra)   // 빈 자막은 그리지 않는다(D-037)
     }
 
+    /// task 246 (timeline end policy): source span δ for the last timeline frame whose source TRACK time is `s`: half the distance from `s`
+    /// to the end of the source sample that holds it, at most half a timeline frame. Track time is converted to media (sample) time through
+    /// the source track's own edit segment (sources with an initial offset, e.g. B-frame delay, start their samples after track time 0).
+    /// nil when the sample or an unscaled segment cannot be established (the caller then keeps the earlier construction).
+    static func endFrameSourceSpan(_ track: AVAssetTrack, lastFrameSource s: CMTime, frame: CMTime) async -> CMTime? {
+        guard (try? await track.load(.canProvideSampleCursors)) == true, let segs = try? await track.load(.segments),
+              let seg = segs.first(where: { !$0.isEmpty && $0.timeMapping.target.containsTime(s) }),
+              seg.timeMapping.source.duration == seg.timeMapping.target.duration else { return nil }
+        let media = CMTimeAdd(seg.timeMapping.source.start, CMTimeSubtract(s, seg.timeMapping.target.start))
+        guard let c = track.makeSampleCursor(presentationTimeStamp: media) else { return nil }
+        let pts = c.presentationTimeStamp, dur = c.currentSampleDuration
+        guard pts.isNumeric, dur.isNumeric, dur > .zero, pts <= media else { return nil }
+        // the span must also stay inside the track's segment
+        let sampleEnd = CMTimeMinimum(CMTimeAdd(pts, dur), seg.timeMapping.source.end)
+        let room = CMTimeConvertScale(CMTimeSubtract(sampleEnd, media), timescale: 1_000_000_000, method: .roundTowardZero)
+        let cap = CMTimeConvertScale(frame, timescale: 1_000_000_000, method: .roundTowardZero)
+        let half = min(room.value / 2, cap.value / 2)
+        return half > 0 ? CMTime(value: half, timescale: 1_000_000_000) : nil
+    }
+
     /// 소리 트랙 음량 경사(2026-10-11): 클립마다 페이드 모양의 꺾이는 점 사이를 한 구간으로, 구간 양 끝의 배율
     /// (레인 음량 × 클립 음량 × 페이드 모양, 어느 쪽이든 음소거면 0)을 잇는 선형 경사. 시각은 타임라인 프레임.
     /// 프리뷰와 내보내기가 같은 오디오 믹스를 쓰므로 해석이 같다. 경사 구간은 서로 겹치지 않는다(같은 레인 클립은 겹치지 않음).
@@ -259,6 +345,27 @@ public enum CompositionPlanner {
     /// - 맞닿은 두 클립의 음량이 끊어지면(서로 다른 클립 음량, 음소거 클립, 페이드 끝 값이 다른 곳) 뒤 클립을 다른 소리 트랙에 넣는다
     ///   (volumeTracks, 트랙 둘을 번갈아). 각 트랙에서 끊어짐은 무음 구간에만 생기므로 자른 곳의 계단이 표본 단위로 정확하다.
     public struct VolumeRamp: Sendable, Equatable { public let start: Int; public let end: Int; public let from: Double; public let to: Double }
+    /// task 247 (R-52): how continuous sound pieces are planned. `.continuation` (default): exact continuations are one insert with one
+    /// joined ramp at the joint. `.off`: one insert per clip (the output before task 247; comparison tests only).
+    public enum SoundJoin: Sendable { case off, continuation }
+    @TaskLocal public static var soundJoin: SoundJoin = .continuation
+    /// `next` exactly continues `prev` for sound: same media, timeline and source contiguous, same volume and mute, no fade at the joint.
+    /// The same audio conditions as the render-equivalence merge (`Timeline.merged`).
+    public static func continues(_ prev: Clip, _ next: Clip) -> Bool {
+        let a = prev.effectiveAudio, b = next.effectiveAudio
+        return prev.mediaID == next.mediaID && next.start == prev.end && next.sourceIn == prev.sourceIn + prev.length
+            && a.volumePercent == b.volumePercent && a.muted == b.muted && a.fadeOut.isNone && b.fadeIn.isNone
+    }
+    /// Adjacent constant ramps with the same value that meet at one of `joints` (timeline frames) become one ramp.
+    public static func joinedConstantRamps(_ ramps: [VolumeRamp], at joints: Set<Int>) -> [VolumeRamp] {
+        var out: [VolumeRamp] = []
+        for r in ramps {
+            if let l = out.last, l.end == r.start, joints.contains(r.start), l.from == l.to, r.from == r.to, l.to == r.from {
+                out[out.count - 1] = VolumeRamp(start: l.start, end: r.end, from: l.from, to: r.to)
+            } else { out.append(r) }
+        }
+        return out
+    }
     public static func volumeRamps(_ clips: [Clip], lane: Lane) -> [VolumeRamp] {
         var out: [VolumeRamp] = []
         for c in clips.sorted(by: { $0.start < $1.start }) {

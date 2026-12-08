@@ -26,7 +26,7 @@ final class StillImageImportTests: XCTestCase {
     }
 
     func testProbeToAtomicOperationalInsertion() async throws {
-        let root=URL(fileURLWithPath:ProcessInfo.processInfo.environment["OTF_MODEL03_RUN"]!).appendingPathComponent("public-import")
+        let root=(ProcessInfo.processInfo.environment["OTF_MODEL03_RUN"].map{URL(fileURLWithPath:$0)} ?? FileManager.default.temporaryDirectory.appendingPathComponent("otf-model03-"+UUID().uuidString)).appendingPathComponent("public-import")   // sibling fallback (no force unwrap); fixed names below need a fresh root: unique fallback, fresh OTF_MODEL03_RUN per official run
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
         let u=root.appendingPathComponent("source.png")
         let c=CGContext(data:nil,width:2,height:3,bitsPerComponent:8,bytesPerRow:8,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!

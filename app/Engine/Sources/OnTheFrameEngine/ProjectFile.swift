@@ -29,8 +29,15 @@ public enum ProjectFile {
     /// Format 10: actual Spectrum items persist an explicit reactionPercent.
     /// Empty Spectrum lanes / lineage retain format 8; images use the image-aware codec.
     /// Format 11: Spectrum items read appearance v1–v3 and save v2 at zero Softness, otherwise v3.
-    public static let currentVersion = 11
+    /// Format 12 (task 246, R-54): Spectrum style `sides` may be `alternating` (Analog Both). A file is written as 12 only when an item uses it;
+    /// otherwise the existing 11/10/8… rule is unchanged. Formats ≤ 11 containing `alternating` are rejected (an older build cannot draw it).
+    public static let currentVersion = 12
+    public static let directionVersion = 12
     public static let appearanceVersion = 11
+    /// Version for a document that has Spectrum items (format 11, or 12 when the Analog Both direction is used).
+    public static func spectraVersion(_ spectra: [SpectrumItem]?) -> Int {
+        (spectra ?? []).contains { $0.style.sides == .alternating } ? directionVersion : appearanceVersion
+    }
     public static let reactionVersion = 10
     public static let spectrumVersion = 8
     /// 켜진 자막 효과(외곽선·그림자·배경)가 있을 때의 형식(2026-10-23, D-040)
@@ -70,7 +77,7 @@ public enum ProjectFile {
     /// 꺼진 효과의 설정 값(enabled = false)은 형식 6에도 그대로 적는다 — 형식 6을 읽는 이전 빌드는 모르는 키를 무시하고(효과 없음),
     /// 이 빌드는 다시 읽어 설정을 되살린다. 이전 빌드가 그 파일을 다시 저장하면 꺼진 설정 값은 없어진다(효과가 꺼져 있으므로 그림은 같다).
     public static func version(for t: Timeline) -> Int {
-        if !t.spectra.isEmpty { return appearanceVersion }
+        if !t.spectra.isEmpty { return spectraVersion(t.spectra) }
         if t.needsSpectrumFormat || t.audioClips.contains(where: { $0.origin != nil }) { return spectrumVersion }
         if t.subtitles.contains(where: { $0.style.hasEnabledEffects }) { return subtitleEffectsVersion }
         return t.needsSubtitleFormat ? subtitleVersion : subtitleFreeVersion
@@ -314,6 +321,11 @@ extension ProjectFile {
             throw LoadError.malformed("document object")
         }
         var spectra = raw["spectra"] as? [[String:Any]] ?? []
+        if version < directionVersion {
+            if spectra.contains(where: { ($0["style"] as? [String:Any])?["sides"] as? String == SpectrumItemStyle.Sides.alternating.rawValue }) {
+                throw LoadError.invalid("Spectrum direction alternating requires format 12")
+            }
+        }
         if version < appearanceVersion {
             for spectrum in spectra {
                 let style = spectrum["style"] as? [String:Any]

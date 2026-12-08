@@ -463,14 +463,32 @@ enum SpectrumLaneSelfTest {
         let cleared = s.selection == nil
         check("select.replaceSubThresholdEdgeTrimsNoCut", cmdClick && dragNoEdit && edgeTrims && edgeUndone && cutNoEdit && cleared,
               "cmd \(cmdClick) drag \(dragNoEdit) edge \(edgeTrims)/\(edgeUndone) \(movedEdge.map { "\($0.start)+\($0.length)" } ?? "-") cut \(cutNoEdit) cleared \(cleared)")
-        // 10i. 명령 보호(이벤트 경로): 스펙트럼을 고른 채 ⌘K·⌘C·⇧Delete는 아무것도 바꾸지 않고 안내, ⌘V는 보통 붙여넣기, ←·→는 재생 헤드만, V·C 도구 그대로
+        // 10i. 명령 보호(이벤트 경로): 스펙트럼을 고른 채 ⌘K는 스펙트럼을 자르지 않고 재생 헤드의 연결 소리(영상 포함)만 자름(task 247 R-55 보완), ⌘C·⇧Delete는 아무것도 바꾸지 않고 안내, ⌘V는 보통 붙여넣기, ←·→는 재생 헤드만, V·C 도구 그대로
         _ = await LaneSelfTest.regainFocus(w); w.makeFirstResponder(tv)
         s.select(base10.clips.first { $0.start == 0 && $0.lane == Lane.videoID }?.id); s.copySelection()
         let cbBefore = s.clipClipboard
         await click(pI)
-        await LaneSelfTest.key(40, "k", [.command], w)
-        let kOK = s.timeline == r4 && s.statusMessage == ProjectStore.spectrumEditUnsupported
+        // task 247 (R-55 refinement, owner approval 2026-12-08): with a Spectrum selected, ⌘K never splits the Spectrum; it splits the clip
+        // of the bound sound at the playhead (with its linked video), refuses at boundaries and when ambiguous. (Before task 247 this check
+        // expected no change + spectrumEditUnsupported for every ⌘K with a Spectrum selected.)
+        let depthK = s.history.undoDepth, msgs = [Timeline.splitNoClip, Timeline.splitNoClipOnLane, Timeline.splitAmbiguous]
+        s.seek(to: 0); await LaneSelfTest.key(40, "k", [.command], w)
+        let kBoundary = s.timeline == r4 && s.selection == i0.id && msgs.contains(s.statusMessage ?? "")
         s.statusMessage = nil
+        s.seek(to: 30); await LaneSelfTest.key(40, "k", [.command], w)
+        let tK = s.timeline, boundSound = r4.audioClips.first { $0.lineageKey == i0.sourceKey && $0.start < 30 && 30 < $0.end }
+        let otherLanes = Set(r4.clips.compactMap(\.lane) + r4.audioClips.compactMap(\.lane)).subtracting([Lane.videoID, Lane.audioID])
+        let untouched = otherLanes.allSatisfy { tK.clips(inLane: $0) == r4.clips(inLane: $0) }
+        let kBound = boundSound != nil && tK.spectra == r4.spectra && tK.audioClips.count == r4.audioClips.count + 1 && tK.clips.count == r4.clips.count + 1
+            && tK.audioClips.contains { $0.lane == Lane.audioID && $0.start == 30 } && tK.clips.contains { $0.lane == Lane.videoID && $0.start == 30 }
+            && untouched && s.selection == i0.id && s.history.undoDepth == depthK + 1
+        s.undo()
+        let kUndo = s.timeline == r4 && s.history.undoDepth == depthK
+        s.select(i120.id); s.seek(to: 30); await LaneSelfTest.key(40, "k", [.command], w)   // i120's sound is not at 30; V1 and V2 both have clips → ambiguous
+        let kAmbiguous = s.timeline == r4 && s.statusMessage == Timeline.splitAmbiguous && s.history.undoDepth == depthK
+        s.select(i0.id); s.statusMessage = nil
+        let kOK = kBoundary && kBound && kUndo && kAmbiguous
+        if !kOK { print("SPECTRUM-CMDK boundary \(kBoundary) bound \(kBound) undo \(kUndo) ambiguous \(kAmbiguous) untouched \(untouched)") }
         await LaneSelfTest.key(8, "c", [.command], w)
         let cOK = s.clipClipboard == cbBefore && s.statusMessage == ProjectStore.spectrumEditUnsupported && s.timeline == r4
         await LaneSelfTest.key(51, "\u{7f}", [.shift], w)

@@ -227,7 +227,13 @@ final class CompositorEquivalenceTests: XCTestCase {
         t = try t.trimmingStart(clip: t.clips[2].id, by: 7)
         t = try t.splitting(clip: t.clips[3].id, atFrame: t.clips[3].start + 66)
         t = try t.moving(clip: t.clips[4].id, toIndex: 1)
-        t = try t.trimmingStart(clip: t.clips[6].id, by: 9).lifting(clip: t.clips[6].id)
+        t = try t.trimmingStart(clip: t.clips[6].id, by: 9)
+        let tailEnd = t.durationFrames
+        t = try t.lifting(clip: t.clips[6].id)
+        // task 246 (R-53): the ordinary delete of the last clip no longer leaves its range as an end gap; the probes below (s[5] + 60 …
+        // durationFrames − 1) check that black end, so the earlier length is kept as a project saved under the earlier rule would store it.
+        XCTAssertEqual(t.durationFrames, t.contentEnd); XCTAssertLessThan(t.durationFrames, tailEnd)
+        t = Timeline(clips: t.clips, audioClips: t.audioClips, lanes: t.lanes, media: t.media, mediaFrames: t.mediaFrames, mediaHasAudio: t.mediaHasAudio, mediaHasVideo: t.mediaHasVideo, durationFrames: tailEnd)
         let refs = t.clips.map { ExportJudge.ClipRef(file: names[$0.mediaID]!, start: $0.start, sourceIn: $0.sourceIn, length: $0.length) }
         let s = t.clips.map(\.start)
         let probes = Array(Set([0, 30, s[1] - 1, s[1], s[2], s[3], s[4] + 64, s[4] + 65, s[5] - 1, s[5], s[5] + 59, s[5] + 60, t.durationFrames - 1])).sorted()
@@ -249,6 +255,8 @@ final class CompositorEquivalenceTests: XCTestCase {
         t = try t.splitting(clip: mid, atFrame: 70, newIDs: (keep, tail)).lifting(clip: tail)
         let (taL, taR) = (UUID(), UUID())
         t = try t.splitting(clip: t.clips(inLane: Lane.videoID)[0].id, atFrame: 100, newIDs: (taL, taR)).lifting(clip: taR)
+        XCTAssertEqual(t.durationFrames, 100)   // task 246 (R-53): 끝 빈틈을 남기지 않는다
+        t = Timeline(clips: t.clips, audioClips: t.audioClips, lanes: t.lanes, media: t.media, mediaFrames: t.mediaFrames, mediaHasAudio: t.mediaHasAudio, mediaHasVideo: t.mediaHasVideo, durationFrames: 120)   // 검정 끝 [100,120) 비교는 이전 규칙으로 저장된 길이로 유지
         XCTAssertEqual(t.durationFrames, 120)
         let refs: [ExportJudge.ClipRef] = [.init(file: "otf-TA.mp4", start: 0, sourceIn: 0, length: 30), .init(file: "otf-TB.mp4", start: 30, sourceIn: 10, length: 40),
                                            .init(file: "otf-TA.mp4", start: 70, sourceIn: 70, length: 30)]

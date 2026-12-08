@@ -198,7 +198,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     #endif
     /// 종료 때 이 프로젝트가 시작한 보안 범위 접근을 멈춘다
-    func applicationWillTerminate(_ notification: Notification) { ProjectStore.shared.stopAllScopes() }
+    func applicationWillTerminate(_ notification: Notification) {
+        #if DEBUG
+        ProjectStore.shared.diagnosticsAppWillTerminate()   // task 167: last compositor summary (only with -OTFPreviewDiagnostics)
+        #endif
+        ProjectStore.shared.stopAllScopes()
+    }
     func application(_ application: NSApplication, open urls: [URL]) {
         #if DEBUG
         Self.traceWindowLifecycle("open URLs count=\(urls.count)")
@@ -362,6 +367,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await EditFixSelfTest.run(folder: folder) }
             return
         }
+        if args.contains("-OTFBlankReproV2Test"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 229: BlankRepro v2 correction contract (DEBUG)
+            Task { await BlankReproV2SelfTest.run(folder: folder) }
+            return
+        }
+        if args.contains("-OTFBlankReproTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 221: Split/Undo blank reproduction (DEBUG)
+            Task { await BlankReproSelfTest.run(folder: folder) }
+            return
+        }
+        if args.contains("-OTFCoverContinuityTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 225: G4 edit-cover continuity (DEBUG)
+            Task { await CoverContinuitySelfTest.run(folder: folder) }
+            return
+        }
+        if args.contains("-OTFCoverGeometryProbe"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 245: cover vs player on real media (DEBUG, RECORD)
+            Task { await CoverGeometrySelfTest.run(folder: folder) }
+            return
+        }
+        if args.contains("-OTFSeamlessSplitTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 246 R-52: render-equivalent edits keep the item (DEBUG)
+            Task { await SeamlessSplitSelfTest.run(folder: folder) }
+            return
+        }
+        if args.contains("-OTFEndFrameTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 246 end policy: last valid frame at the exact end (DEBUG)
+            Task { await EndFrameSelfTest.run(folder: folder) }
+            return
+        }
         if args.contains("-OTFTransformTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {
             Task { await TransformSelfTest.run(folder: folder) }
             return
@@ -405,6 +434,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let i = args.firstIndex(of: "-OTFPreviewL1"), i + 1 < args.count, let folder = urls.first(where: { $0.hasDirectoryPath }) {   // SP-EXPORT-E4D-SEMANTIC-ORACLE-113: L1 Preview 항목 영상 출력 대 Export(Debug 전용, 명시적 인수로만)
             Task { await PreviewOutputParityL1.run(folder: folder, args: args) }
+            return
+        }
+        if args.contains("-OTFP1ReaderParity"), let folder = P1PreviewReaderParity.runDirectory(args: args, urls: urls) {   // SP-EXPORT-E4D task 174: 설치된 P1 Preview 대 Reader 바이트 parity(Debug 전용, 명시적 인수로만)
+            Task { await P1PreviewReaderParity.run(folder: folder, args: args) }
             return
         }
         if let i = args.firstIndex(of: "-OTFCompositorPilot"), i + 1 < args.count, let folder = urls.first(where: { $0.hasDirectoryPath }) {   // SP-EXPORT-E4D-INTEGRATION-PILOT-45: 실험 합성기 통합 시범(Debug 전용, 명시적 인수로만)

@@ -107,7 +107,7 @@ final class MultiLaneModelTests: XCTestCase {
         XCTAssertEqual(rows(moved, Lane.videoID), [[0, 0, 100], [100, 0, 60]]); XCTAssertEqual(rows(moved, v2), [])
         XCTAssertEqual(rows(moved, Lane.audioID), [[0, 0, 100], [100, 0, 60]]); XCTAssertEqual(rows(moved, a2), [[0, 0, 60]])
         XCTAssertEqual(moved.partner(of: bv)?.id, ba); XCTAssertEqual(moved.syncOffset(of: bv), 0)
-        XCTAssertEqual(moved.durationFrames, 180)                                   // 일반 옮기기는 길이를 줄이지 않음(빈틈)
+        XCTAssertEqual(moved.durationFrames, 160)   // task 246 (R-53): 옮긴 뒤 쓰지 않는 끝 [160,180)은 남지 않는다(이전 기대 180)
         // 소리 클립을 대상으로 해도 같은 결과(대상 = 소리, 짝 = 영상)
         let movedByAudio = try t.relocating(clip: ba, toStart: 100, lane: Lane.audioID, partnerLane: Lane.videoID)
         XCTAssertEqual(rows(movedByAudio, Lane.videoID), rows(moved, Lane.videoID)); XCTAssertEqual(rows(movedByAudio, Lane.audioID), rows(moved, Lane.audioID))
@@ -290,6 +290,8 @@ final class MultiLaneExportTests: XCTestCase {
         XCTAssertThrowsError(try t.rippleDeleting(clip: keep))                                // 아래 레인 TA가 걸침
         let (taL, taR) = (UUID(), UUID())
         t = try t.splitting(clip: t.clips(inLane: Lane.videoID)[0].id, atFrame: 100, newIDs: (taL, taR)).lifting(clip: taR)
+        XCTAssertEqual(t.durationFrames, 100)   // task 246 (R-53): 끝 빈틈을 남기지 않는다
+        t = Timeline(clips: t.clips, audioClips: t.audioClips, lanes: t.lanes, media: t.media, mediaFrames: t.mediaFrames, mediaHasAudio: t.mediaHasAudio, mediaHasVideo: t.mediaHasVideo, durationFrames: 120)   // 검정 끝 [100,120) 시험은 이전 규칙으로 저장된 길이로 유지
         t = try t.settingLaneAudio(a2, muted: true)
         XCTAssertEqual(t.durationFrames, 120); XCTAssertTrue(t.isValid)
 

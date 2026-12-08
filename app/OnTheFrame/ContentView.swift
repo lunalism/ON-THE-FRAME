@@ -331,11 +331,30 @@ final class PlayerNSView: NSView {
     /// 이 항목이 표시될 준비가 되면 무대를 내린다
     private var releaseItem: AVPlayerItem?
     var isShowingStill: Bool { !stageLayer.isHidden }
+    /// 무대 회차(task 225): 숨김 → 보임마다 1 늘어난다. 덮개 상한은 회차로 소유를 가린다.
+    private(set) var stageEpoch = 0
+    // 표시 준비의 소유(task 225): 준비 KVO 사건은 콜백 스레드에서 설치 회차·순번을 찍어 주 스레드로 넘긴다. 해제는 지금 설치한 항목에 대해
+    // 교체 뒤 준비가 거짓이었다가(설치 시점에 이미 거짓 포함) 참이 된 사건을 본 뒤에만 한다. 이전 설치의 사건, 순서가 뒤바뀌어 늦게 온 사건,
+    // 교체 전 항목의 남은 "준비됨"으로는 내리지 않는다(그런 경우는 덮개 상한이 정리한다). 콜백이 실행될 때의 현재 항목으로 소유를 정하지 않는다.
+    private let readinessStamp = ReadinessStamp()
+    private var installSerial = 0
+    private weak var installedItem: AVPlayerItem?
+    private var readinessDropSeen = false
+    private weak var readyItem: AVPlayerItem?
+    private var lastReadinessSeq = 0
     static let noActions: [String: CAAction] = ["contents": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(),
                                                 "sublayers": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull(), "anchorPoint": NSNull()]
     #if DEBUG
     /// 자체 검사 전용: 무대 표시(목록 적용)·해제 수
     private(set) var stillShows = 0, stillReleases = 0
+    /// 자체 검사 전용(task 225 G4): 무대 보임·해제(이유)·설치·표시 준비 소유 사건(단조 시각, 상한 있음)
+    struct StillEvent { let kind: String; let t: UInt64; let epoch: Int }
+    private(set) var stillEventsForTest: [StillEvent] = []
+    private(set) var stillEventsDroppedForTest = 0
+    private func logStill(_ kind: String) {
+        if stillEventsForTest.count < 4096 { stillEventsForTest.append(StillEvent(kind: kind, t: DispatchTime.now().uptimeNanoseconds, epoch: stageEpoch)) }
+        else { stillEventsDroppedForTest += 1 }
+    }
     #endif
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -358,8 +377,10 @@ final class PlayerNSView: NSView {
         layer?.addSublayer(spectrumCanvas)
         subtitleHost.actions = Self.noActions
         layer?.addSublayer(subtitleHost)
-        readyKVO = playerLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor [weak self] in self?.checkRelease() }
+        let stamp = readinessStamp
+        readyKVO = playerLayer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] _, change in
+            let mark = stamp.stamp(), ready = change.newValue ?? false
+            Task { @MainActor [weak self] in self?.readinessChanged(ready, install: mark.install, seq: mark.seq) }
         }
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -667,6 +688,7 @@ final class PlayerNSView: NSView {
     func showStage(_ items: [InteractivePreview.DrawItem]) {
         spectrumOverlay.invalidate(forgetFrame: true)
         releaseItem = nil
+        let wasHidden = stageLayer.isHidden
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let h = renderSize.height
         var order: [CALayer] = []
@@ -690,30 +712,85 @@ final class PlayerNSView: NSView {
         for (id, _) in clipLayers where !shown.contains(id) { clipLayers[id] = nil }
         stageLayer.isHidden = false
         CATransaction.commit()
+        if wasHidden {
+            stageEpoch &+= 1
+            // task 225: 무대를 켠 변경을 지금 렌더 서버로 보낸다(이후 항목 교체보다 먼저 커밋). 실제 화면에 먼저 보였다는 보장은 아니다.
+            CATransaction.flush()
+            #if DEBUG
+            logStill("show")
+            #endif
+        }
         #if DEBUG
         stillShows += 1
+        EditTrace.record("cover.show", detail: "wasHidden=\(wasHidden) layers=\(order.count) epoch=\(stageEpoch)")   // task 229
         #endif
     }
-    func hideStill() {
+    /// reason은 DEBUG 기록용: "ready"(정상 해제)와 실패·상한·탐색 등 다른 해제를 구별한다.
+    func hideStill(reason: String = "drop") {
         releaseItem = nil
+        #if DEBUG
+        if stageLayer.isHidden { EditTrace.record("cover.hideNoop", detail: "reason=\(reason)") }
+        #endif
         guard !stageLayer.isHidden else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         stageLayer.isHidden = true; canvas.sublayers = nil; clipLayers = [:]
         CATransaction.commit()
         #if DEBUG
         stillReleases += 1
+        logStill("release:" + reason)
+        EditTrace.record("cover.release", detail: "reason=\(reason) epoch=\(stageEpoch)")
         #endif
         spectrumOverlay.refresh()
     }
-    /// 이 항목이 현재 항목이고 표시될 준비가 되면 내린다(이미 준비됐으면 바로)
+    /// 이 항목이 현재 항목이고 그 설치에 대해 표시 준비가 관측되면 내린다(이미 관측됐으면 바로)
     func releaseStill(when item: AVPlayerItem) {
+        #if DEBUG
+        EditTrace.record("cover.releaseArm", item: item, detail: "showing=\(isShowingStill)")
+        #endif
         guard isShowingStill else { return }
         releaseItem = item
         checkRelease()
     }
     private func checkRelease() {
-        guard let it = releaseItem, playerLayer.player?.currentItem === it, playerLayer.isReadyForDisplay else { return }
-        hideStill()
+        #if DEBUG
+        if EditTrace.enabled, let it = releaseItem {
+            let why = playerLayer.player?.currentItem !== it ? "notCurrentItem" : (readyItem !== it ? "readinessNotOwned" : (playerLayer.isReadyForDisplay ? "release" : "layerNotReady"))
+            EditTrace.record("cover.releaseCheck", item: it, detail: why)
+        }
+        #endif
+        guard let it = releaseItem, playerLayer.player?.currentItem === it, readyItem === it, playerLayer.isReadyForDisplay else { return }
+        hideStill(reason: "ready")
+    }
+    /// 재구성이 항목을 바꾼 직후(주 스레드, 교체 호출 바로 뒤). 이후 표시 준비 사건을 이 설치에 묶는다.
+    func noteItemInstalled(_ item: AVPlayerItem) {
+        installSerial = readinessStamp.beginInstall()
+        installedItem = item; readyItem = nil
+        readinessDropSeen = !playerLayer.isReadyForDisplay
+        #if DEBUG
+        logStill("install")
+        EditTrace.record("host.install", item: item, detail: "serial=\(installSerial) readyAtInstall=\(playerLayer.isReadyForDisplay)")
+        #endif
+    }
+    private func readinessChanged(_ ready: Bool, install: Int, seq: Int) {
+        #if DEBUG
+        if EditTrace.enabled {
+            let why = seq <= lastReadinessSeq ? "staleSeq" : (install != installSerial ? "otherInstall" : (installedItem == nil ? "noInstalledItem"
+                : (!ready ? "drop" : (!readinessDropSeen ? "noPriorDrop" : (readyItem === installedItem ? "alreadyOwned" : "owned")))))
+            EditTrace.record("host.ready", item: installedItem, detail: "ready=\(ready) install=\(install) current=\(installSerial) seq=\(seq) result=\(why)")
+        }
+        #endif
+        guard seq > lastReadinessSeq else { return }   // 순서가 뒤바뀌어 늦게 온 사건
+        lastReadinessSeq = seq
+        if install == installSerial, let it = installedItem {
+            if !ready { readinessDropSeen = true; if readyItem === it { readyItem = nil } }
+            else if readinessDropSeen, readyItem !== it {
+                readyItem = it
+                #if DEBUG
+                logStill("readyOwned")
+                #endif
+            }
+        }
+        checkRelease()
     }
     #if DEBUG
     /// 자체 검사 전용: 무대 캔버스를 출력 크기(1920×1080, 첫 줄이 위)로 그린 그림. 화면에 보이는 것과 같은 레이어·변형을 Core Animation이 그린다.
@@ -726,6 +803,17 @@ final class PlayerNSView: NSView {
         return ctx.makeImage()
     }
     #endif
+}
+
+/// 표시 준비 KVO 사건의 설치 회차와 순번(task 225). 콜백은 어느 스레드에서든 올 수 있다.
+/// 안전성(@unchecked Sendable): 두 정수는 lock 안에서만 읽고 쓴다.
+final class ReadinessStamp: @unchecked Sendable {
+    private let lock = NSLock()
+    private var install = 0, seq = 0
+    /// 사건 하나: 지금 설치 회차와 새 순번
+    func stamp() -> (install: Int, seq: Int) { lock.lock(); defer { lock.unlock() }; seq += 1; return (install, seq) }
+    /// 새 설치(주 스레드): 회차를 올린다
+    func beginInstall() -> Int { lock.lock(); defer { lock.unlock() }; install += 1; return install }
 }
 
 // MARK: - 오른쪽: 선택한 클립·레인 정보(읽기 전용)
@@ -939,6 +1027,7 @@ struct SpectrumStyleDraft {
     var lowHz: String, highHz: String, bands: String
     var windowMs: String, offsetMs: String
     var hueInterpolationDegrees: String
+    var floorDB: String   // task 246 (R-54)
     var red: String, green: String, blue: String
     var outsideRed: String, outsideGreen: String, outsideBlue: String
     var thickness: String
@@ -960,6 +1049,7 @@ struct SpectrumStyleDraft {
         lowHz = String(style.lowHz); highHz = String(style.highHz); bands = String(style.bands)
         windowMs = String(style.windowMs); offsetMs = String(style.offsetMs)
         hueInterpolationDegrees = String(style.hueInterpolationDegrees)
+        floorDB = String(style.floorDB)
         red = String(style.red); green = String(style.green); blue = String(style.blue)
         let outside = style.resolvedOutsideRGB
         outsideRed = String(outside.red); outsideGreen = String(outside.green); outsideBlue = String(outside.blue)
@@ -1025,6 +1115,10 @@ struct SpectrumStyleDraft {
         result.reactionPercent = percent
         result.lowHz = low; result.highHz = high; result.bands = bandCount
         result.windowMs = window; result.offsetMs = offset
+        // task 246 (R-54): an unchanged dB floor text keeps the stored value even outside the inspector range (no silent rewrite).
+        let floorText = floorDB.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.floorDB = floorText == String(base.floorDB) ? base.floorDB
+            : try integer(floorDB, "dB 바닥", range: SpectrumNumericProperty.floorDB.range, unit: " dB")
         result.startXMilli = try milli(startX, "시작 X", original: base.startXMilli, range: -10_000_000...10_000_000)
         result.startYMilli = try milli(startY, "시작 Y", original: base.startYMilli, range: -10_000_000...10_000_000)
         result.endXMilli = try milli(endX, "끝 X", original: base.endXMilli, range: -10_000_000...10_000_000)
@@ -1218,6 +1312,14 @@ struct SpectrumStyleAdjust: View {
             .disabled(channels == nil)
             .frame(minWidth: 72, idealHeight: 23)
     }
+    /// task 246 (R-54): one Undo step that applies the reference-inspired Analog preset; every value stays adjustable afterwards.
+    private func applyReferenceAnalogPreset() {
+        guard pickerContextIsCurrent, let current = store.timeline.spectrum(item.id) else { return }
+        leaveNumericTextEditing(); store.finishSpectrumLiveSession()
+        draft = SpectrumStyleDraft(current.style.applyingReferenceAnalogPreset())
+        commitLive(kind: "preset")
+        store.finishSpectrumLiveSession()
+    }
     private func commitLive(kind: String) {
         guard pickerContextIsCurrent, let current = store.timeline.spectrum(item.id) else { return }
         do {
@@ -1267,8 +1369,14 @@ struct SpectrumStyleAdjust: View {
                                 Text("위쪽 (above)").tag(SpectrumItemStyle.Sides.above)
                                 Text("양쪽 (mirrored)").tag(SpectrumItemStyle.Sides.mirrored)
                                 Text("아래쪽 (below)").tag(SpectrumItemStyle.Sides.below)
+                                if draft.mode == .analog {   // task 246 (R-54): one connected line alternating above/below (Analog only)
+                                    Text("위·아래 번갈아 (Both)").tag(SpectrumItemStyle.Sides.alternating)
+                                }
                             }.labelsHidden().accessibilityLabel("표시 방향")
                         }
+                        Button("Analog 기준 프리셋 적용 (Both · 28 밴드 · −40 dB)") { applyReferenceAnalogPreset() }
+                            .accessibilityLabel("Analog 기준 프리셋 적용")
+                            .help("Analog, 위·아래 번갈아, 밴드 28, dB 바닥 −40, 최대 높이 80 px, 두께 3 px로 바꿉니다. 위치·색상 등은 그대로이며 적용 뒤에도 조정할 수 있습니다.")
                         Text("방향은 시작점→끝점 기준선의 수직 방향 기준이며, 화면 위·아래와 다를 수 있습니다.")
                             .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         property("안쪽 색상 (Inside)") { colorControl(.inside) }
@@ -1286,6 +1394,7 @@ struct SpectrumStyleAdjust: View {
                 field(.lowHz)
                 field(.highHz)
                 field(.bands)
+                field(.floorDB)
                 field(.windowMs)
                 field(.offsetMs)
                 field(.reaction)
@@ -1317,7 +1426,11 @@ struct SpectrumStyleAdjust: View {
                store.selection == item.id, store.spectrumSelectionRevision == selectionRevision { store.finishSpectrumLiveSession() }
         }
         .onChange(of: draft.sides) { _, _ in commitLive(kind: "discrete") }
-        .onChange(of: draft.mode) { _, _ in commitLive(kind: "discrete") }
+        .onChange(of: draft.mode) { _, mode in
+            // task 246 (R-54): Both (alternating) is Analog-only; switching to Digital uses the two-sided Digital direction (mirrored).
+            if mode == .digital, draft.sides == .alternating { draft.sides = .mirrored }
+            commitLive(kind: "discrete")
+        }
         .onChange(of: store.generation) { _, value in
             if generation != value, let current = store.timeline.spectrum(item.id) {
                 generation = value; draft = SpectrumStyleDraft(current.style); feedback = nil
@@ -1364,6 +1477,7 @@ struct SpectrumStyleAdjust: View {
         case .windowMs: $draft.windowMs
         case .offsetMs: $draft.offsetMs
         case .hueInterpolationDegrees: $draft.hueInterpolationDegrees
+        case .floorDB: $draft.floorDB
         }
     }
     private func syncNumericDraft() {
@@ -1406,6 +1520,8 @@ struct SpectrumStyleAdjust: View {
                         feedback = "오디오 오프셋은 −10000–10000 ms 범위의 정수여야 합니다."
                     case .hueInterpolationDegrees:
                         feedback = "색조 보간은 0–360° 범위의 정수여야 합니다."
+                    case .floorDB:
+                        feedback = "dB 바닥은 −120–−1 dB 범위의 정수여야 합니다."
                     default:
                         feedback = "현재 좌표·범위에서는 이 값을 적용할 수 없습니다. 시작점과 끝점의 거리는 1 px 이상이어야 합니다."
                     }

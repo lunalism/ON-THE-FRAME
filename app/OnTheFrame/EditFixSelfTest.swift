@@ -45,10 +45,10 @@ enum EditFixSelfTest {
         guard await LaneSelfTest.regainFocus(w) else { return finish(folder, checks, nil) }
         if let c = s.timeline.clips.first { s.select(c.id) }
         s.seek(to: 82)
-        await LaneSelfTest.key(51, "\u{7f}", [], w)   // Delete: 빈틈 남김 → 클립 없음, 길이 120 그대로(이전에는 다음 추가가 120에서 시작)
-        let liftedEmpty = s.timeline.isEmpty && s.durationFrames == 120 && s.playhead == 82
+        await LaneSelfTest.key(51, "\u{7f}", [], w)   // Delete → 클립 없음. task 246 (R-53, D-020 개정): 끝 빈틈을 남기지 않아 길이 0, 재생 헤드는 0으로 맞춰짐(이전 기대: 길이 120, 재생 헤드 82)
+        let liftedEmpty = s.timeline.isEmpty && s.durationFrames == 0 && s.playhead == 0
         s.addToTimeline(tb.id)
-        check("add.emptyAfterDeleteStartsAtZero", liftedEmpty && rows(v1) == [[0, 0, 90]] && rows(a1) == [[0, 0, 90]] && s.playhead == 82,
+        check("add.emptyAfterDeleteStartsAtZero", liftedEmpty && rows(v1) == [[0, 0, 90]] && rows(a1) == [[0, 0, 90]] && s.playhead == 0,
               "lifted \(liftedEmpty) v1 \(rows(v1)) playhead \(s.playhead)")
         s.seek(to: 30)
         s.addToTimeline(ta.id)

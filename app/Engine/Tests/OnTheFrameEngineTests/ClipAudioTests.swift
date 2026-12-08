@@ -141,8 +141,8 @@ final class ClipAudioTests: XCTestCase {
         t = try unsplit.splitting(clip: a, atFrame: 15, newIDs: (UUID(), r))
         let data = try ProjectFile.encode(t, projectID: UUID(), settings: .m1, bookmarks: [:], projectURL: nil)
         let (back, doc) = try ProjectFile.decode(data)
-        // 소리를 자르면 계보가 생겨 형식 8(P-S1 (나), 2026-10-25). 읽을 수 있는 최신 형식은 8이다.
-        XCTAssertEqual(doc.version, 8); XCTAssertEqual(ProjectFile.subtitleFreeVersion, 5); XCTAssertEqual(ProjectFile.currentVersion, 8); XCTAssertEqual(ProjectFile.subtitleEffectsVersion, 7); XCTAssertEqual(ProjectFile.subtitleVersion, 6)
+        // 소리를 자르면 계보가 생겨 내용 기반 형식 8(spectrumVersion, P-S1 (나), 2026-10-25). 최신 형식은 그 뒤 올라가므로(10: 2026-11-13, 11: 2026-11-18) 고정값 대신 spectrumVersion 이상인지 본다.
+        XCTAssertEqual(doc.version, 8); XCTAssertEqual(ProjectFile.subtitleFreeVersion, 5); XCTAssertEqual(ProjectFile.spectrumVersion, 8); XCTAssertGreaterThanOrEqual(ProjectFile.currentVersion, ProjectFile.spectrumVersion); XCTAssertEqual(ProjectFile.subtitleEffectsVersion, 7); XCTAssertEqual(ProjectFile.subtitleVersion, 6)
         XCTAssertEqual(back, t)
         XCTAssertEqual(back.clip(r)?.effectiveAudio, ClipAudio(volumePercent: 55, muted: true, fadeIn: .init(length: 40, offset: 15)))
         let json = String(data: data, encoding: .utf8)!

@@ -7,7 +7,9 @@ import Foundation
 /// 스펙트럼 모양·분석 값(저장 단위: 정수 — 위치·높이·두께는 1920×1080 기준 화소의 1/1000, 색 0–255, 주파수 Hz, 시간 ms).
 public struct SpectrumItemStyle: Sendable, Equatable, Codable {
     public enum Mode: String, Sendable, Codable { case digital, analog }
-    public enum Sides: String, Sendable, Codable { case above, mirrored, below }
+    /// above·below = one side, mirrored = two symmetric lines (Digital: bars on both sides), alternating (task 246, R-54, format 12) =
+    /// Analog only: ONE connected line whose successive band points alternate above/below the baseline. Digital + alternating is invalid.
+    public enum Sides: String, Sendable, Codable { case above, mirrored, below, alternating }
     public struct RGB: Sendable, Equatable, Codable {
         public var red: Int, green: Int, blue: Int
         public init(red: Int, green: Int, blue: Int) { self.red = red; self.green = green; self.blue = blue }
@@ -181,19 +183,32 @@ public struct SpectrumItemStyle: Sendable, Equatable, Codable {
     public static let provisionalDefault = SpectrumItemStyle(mode: .digital, sides: .mirrored, startXMilli: 192_000, startYMilli: 540_000, endXMilli: 1_728_000, endYMilli: 540_000,
                                                               maxHeightMilli: 480_000, thicknessMilli: 3_000, red: 255, green: 255, blue: 255, alpha: 255,
                                                               bands: 64, lowHz: 20, highHz: 2000, windowMs: 90, offsetMs: 0, floorDB: -60)
+    /// Reference-inspired Analog preset (task 246, R-54; owner-approved starting parameters, NOT verified source settings of any reference):
+    /// Analog, Both (alternating), 28 bands, dB floor -40, maximum height 80 px, thickness 3 px. Position, colours, Hue, Softness, reaction,
+    /// frequency range, window and offset are kept so the result stays adjustable in the inspector. No smoothing or shadow.
+    public func applyingReferenceAnalogPreset() -> SpectrumItemStyle {
+        var s = self
+        s.mode = .analog; s.sides = .alternating
+        s.bands = Self.referenceAnalogPresetBands; s.floorDB = Self.referenceAnalogPresetFloorDB
+        s.maxHeightMilli = 80_000; s.thicknessMilli = 3_000
+        return s
+    }
+    public static let referenceAnalogPresetBands = 28
+    public static let referenceAnalogPresetFloorDB = -40
     /// 분석 표본율(엔진 분석 기본 48 kHz)에서 쓸 수 있는가
     public var isValid: Bool {
         guard (0...200).contains(reactionPercent), Self.softnessRange.contains(softnessPercent) else { return false }
         guard [red, green, blue, alpha].allSatisfy({ (0...255).contains($0) }) else { return false }
         guard resolvedOutsideRGB.isValid else { return false }
         guard renderStyle.validationError() == nil else { return false }
+        guard !(mode == .digital && sides == .alternating) else { return false }   // task 246: alternating is Analog-only
         return analysisSettings.validationError(rate: 48_000) == nil
     }
     /// 그리기 모양(엔진 SpectrumRenderer, package)
     package var renderStyle: SpectrumStyle {
         SpectrumStyle(start: CGPoint(x: Double(startXMilli) / 1000, y: Double(startYMilli) / 1000), end: CGPoint(x: Double(endXMilli) / 1000, y: Double(endYMilli) / 1000),
                       maxHeight: Double(maxHeightMilli) / 1000, thickness: Double(thicknessMilli) / 1000,
-                      mode: mode == .digital ? .digital : .analog, sides: sides == .above ? .above : (sides == .mirrored ? .mirrored : .below),
+                      mode: mode == .digital ? .digital : .analog, sides: { switch sides { case .above: .above; case .mirrored: .mirrored; case .below: .below; case .alternating: .alternating } }(),
                       red: Double(red) / 255, green: Double(green) / 255, blue: Double(blue) / 255, alpha: Double(alpha) / 255,
                       outsideRed: Double(resolvedOutsideRGB.red) / 255, outsideGreen: Double(resolvedOutsideRGB.green) / 255,
                       outsideBlue: Double(resolvedOutsideRGB.blue) / 255, hueInterpolationDegrees: hueInterpolationDegrees)
@@ -422,6 +437,6 @@ extension Timeline {
     /// 일반 삭제: 빈틈을 남긴다.
     public func liftingSpectrum(_ id: UUID) throws -> Timeline {
         guard spectrum(id) != nil else { throw EditError.unknownClip }
-        return rebuilt(spectra: spectra.filter { $0.id != id })
+        return rebuilt(spectra: spectra.filter { $0.id != id }).endAdjusted(from: self)   // task 246 (R-53)
     }
 }

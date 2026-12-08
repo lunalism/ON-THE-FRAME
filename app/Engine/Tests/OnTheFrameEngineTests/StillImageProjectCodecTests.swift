@@ -12,7 +12,7 @@ final class StillImageProjectCodecTests: XCTestCase {
         let encoded=try C.encode(p),decoded=try C.decode(encoded)
         XCTAssertEqual(decoded,p);XCTAssertEqual(try C.encode(decoded),encoded)
         XCTAssertThrowsError(try ProjectFile.decode(encoded)) {XCTAssertEqual($0 as? ProjectFile.LoadError,.unsupportedVersion(9))}
-        XCTAssertEqual(ProjectFile.currentVersion,11)
+        XCTAssertEqual(ProjectFile.currentVersion,12)   // task 246 (R-54): format 12 (Analog Both)
         var unused=p;unused.videoClips=[];XCTAssertEqual(try C.version(for:unused),9)
         XCTAssertEqual(try C.decode(C.encode(unused)),unused)
         let raw=try json(p),ref=(raw["media"] as! [[String:Any]])[0]["ref"] as! [String:Any]
@@ -231,7 +231,7 @@ extension StillImageProjectCodecTests {
             }
             var unknown = raw; unknown["futureCapability"] = true
             XCTAssertThrowsError(try C.decode(data(unknown)))
-            for version in [12, 13, Int.max] {
+            for version in [13, 14, Int.max] {   // task 246 (R-54): 12 is now the current format
                 var future = raw; future["version"] = version
                 XCTAssertThrowsError(try ProjectPersistence.decode(data(future)))
                 XCTAssertThrowsError(try C.decode(data(future)))

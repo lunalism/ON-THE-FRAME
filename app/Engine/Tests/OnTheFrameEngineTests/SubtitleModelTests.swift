@@ -100,7 +100,8 @@ final class SubtitleModelTests: XCTestCase {
         XCTAssertEqual(tr.subtitle(y).map { [$0.start, $0.end] }, [180, 190])
         // 자막 리플 삭제: [170,180) 닫음 — 그 구간에 다른 내용 없음
         let rd = try t.rippleDeletingSubtitle(y)
-        XCTAssertNil(rd.subtitle(y)); XCTAssertEqual(rd.durationFrames, t.durationFrames - 10)
+        // task 246 (R-53): closing the last content [170,180) leaves v2's end (160) as the content end; the gap [160,170) is not kept (was t − 10)
+        XCTAssertNil(rd.subtitle(y)); XCTAssertEqual(rd.durationFrames, 160); XCTAssertEqual(t.durationFrames - 10, 170)
     }
 
     func testCopyPasteSubtitleLaneChoice() throws {

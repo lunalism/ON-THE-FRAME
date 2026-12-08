@@ -125,15 +125,21 @@ enum SelfTest {
         store.seek(to: 10); store.play()
         let advanced = await waitUntil(5) { store.playhead > 20 }
         store.splitAtPlayhead(); store.undo()
+        // task 247 (R-52, owner approval 2026-12-08): a render-equivalent split (also with linked sound) and its Undo keep playing.
+        // (task 246 checked here that this split paused — its contract then; T247 V v2 selftest-legacy-a1 recorded that check failing on the new contract.)
+        check("preview.playsAndSplitContinues", advanced && store.isPlaying)
+        // a content-changing edit still pauses (the historical edit-pause contract, now checked with a Transform change)
+        if let c = store.timeline.clips.first { store.setTransform(c.id, ClipTransform(scale: 0.9, x: 0, y: 0)) }
         check("preview.playsAndEditPauses", advanced && !store.isPlaying)
+        store.undo()   // remove the Transform again: the later export / manifest checks expect untransformed frames
 
-        // 일반 삭제(D-020): 끝에 B를 붙였다 지우면 끝 빈틈이 남고 길이·다른 클립 위치는 그대로
-        let durBefore = store.durationFrames, startsBefore = store.timeline.starts
+        // 일반 삭제(task 246 R-53, D-020 개정): 끝에 B를 붙였다 지우면 끝 빈틈을 남기지 않고 이전 길이로 돌아간다. 다른 클립 위치는 그대로
+        let durBefore = store.durationFrames, startsBefore = store.timeline.starts, gapsBefore = store.timeline.gaps
         store.addToTimeline(b.id)
         let tail = store.timeline.clips.last!.id
         store.selection = tail; store.deleteSelection()
-        check("edit.liftLeavesTrailingGap", store.timeline.starts == startsBefore && store.durationFrames == durBefore + b.frameCount
-              && store.timeline.gaps == [durBefore..<(durBefore + b.frameCount)], "\(store.timeline.gaps)")
+        check("edit.liftRemovesTrailingDuration", store.timeline.starts == startsBefore && store.durationFrames == durBefore
+              && store.timeline.gaps == gapsBefore, "\(store.timeline.gaps)")
         let gapOK = await waitUntil(20) { store.currentPlan?.durationFrames == store.durationFrames }
         check("preview.gapTimelinePlanned", gapOK)
 

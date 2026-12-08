@@ -89,11 +89,23 @@ final class SourceColorNormalizer {
     private let workingSpace: CGColorSpace
     let destinationSpace: CGColorSpace
     private var spaces: [SourceColorDeclaration: CGColorSpace] = [:]
+    #if DEBUG
+    /// Task 216 (L-4 D3, DEBUG only): duration of the `CIContext(options:)` initializer call alone, in monotonic uptime nanoseconds.
+    /// nil unless the app runs with `-OTFPreviewDiagnostics`. This is the initializer call only: Core Image may defer device/pipeline
+    /// set-up to the first render (see the first-render duration, D2), so this is NOT the whole CIContext lifecycle cost.
+    let diagContextInitNanos: UInt64?
+    #endif
 
     init() throws {
         guard let w = CGColorSpace(name: CGColorSpace.extendedLinearSRGB) else { throw SourceColorNormalizerError.colorSpaceUnavailable("extendedLinearSRGB") }
         workingSpace = w
+        #if DEBUG
+        let diagStart = SharedFramePreviewDiagnostics.isEnabled ? SharedFramePreviewDiagnostics.now() : 0
+        #endif
         context = CIContext(options: [.workingColorSpace: w, .cacheIntermediates: false])
+        #if DEBUG
+        diagContextInitNanos = SharedFramePreviewDiagnostics.isEnabled ? SharedFramePreviewDiagnostics.now() &- diagStart : nil
+        #endif
         destinationSpace = try Self.makeSpace(.bt709)
     }
 

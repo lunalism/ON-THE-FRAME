@@ -40,6 +40,10 @@ final class InteractivePreview {
     private(set) var renderCount = 0
     private(set) var lastTimeline: Timeline?
     private(set) var lastApplyMs: Double = 0
+    /// Task 237 (DEBUG only, CoverContinuitySelfTest only; nil by default and never set by the product): awaited after the source frames of a
+    /// begin were decoded and before the waiting request is published. Argument: this begin's token. The hook itself bounds its wait
+    /// (approved maximum 400 ms) and suspends without blocking the main actor; a newer begin/end during the wait discards this result as usual.
+    var decodeHoldForTest: (@MainActor (Int) async -> Void)?
     #endif
 
     /// 끌기 시작: 재생 헤드 프레임 f에서 보일 수 있는 원본 프레임을 미리 디코딩한다(이미 있는 것은 다시 하지 않음)
@@ -70,6 +74,12 @@ final class InteractivePreview {
                 if let img { self.cache[k] = img }
             }
             guard let self, self.token == tok else { return }
+            #if DEBUG
+            if let hold = self.decodeHoldForTest {
+                await hold(tok)
+                guard self.token == tok else { return }
+            }
+            #endif
             self.ready = true
             if let w = self.wanted { self.wanted = nil; let ok = self.show(w.timeline); w.done?(ok) }   // done이 없어도 보인다
         }

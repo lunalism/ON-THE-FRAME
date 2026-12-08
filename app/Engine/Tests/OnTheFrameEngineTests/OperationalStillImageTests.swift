@@ -34,7 +34,7 @@ final class OperationalStillImageTests: XCTestCase {
         let saved = source.url.deletingLastPathComponent().appendingPathComponent("resized.ontheframe")
         _ = try ProjectPersistence.write(project, to: saved)
         let reopened = try ProjectPersistence.decode(Data(contentsOf: saved))
-        XCTAssertEqual(reopened.version, 10); XCTAssertEqual(reopened.timeline.clips, resized.clips)
+        XCTAssertEqual(reopened.version, 11); XCTAssertEqual(reopened.timeline.clips, resized.clips)   // actual Spectrum present → ProjectFile.appearanceVersion 11 (content rule, ProjectPersistence.Project.init; format 11 since 2026-11-18, after this test was written expecting 10)
         XCTAssertEqual(reopened.timeline.audioClips, resized.audioClips); XCTAssertEqual(reopened.timeline.spectra, resized.spectra)
         XCTAssertEqual(reopened.timeline.subtitles, resized.subtitles)
         XCTAssertEqual(try Data(contentsOf: source.url), bytes)

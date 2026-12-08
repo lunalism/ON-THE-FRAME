@@ -363,7 +363,8 @@ public enum EditError: Error, Equatable, CustomStringConvertible {
 ///   어느 레인에도 영상이 없으면 검정이다. 소리는 음소거하지 않은 오디오 레인을 모두 더한다(레인 음량 적용).
 /// - clips = 모든 영상 레인의 클립, audioClips = 모든 오디오 레인의 클립(레인 순서, 같은 레인 안에서는 시작 순). 클립의 lane이 레인 ID다.
 ///   레인을 정하지 않은 클립(lane nil)은 그 종류의 첫 레인에 둔다(형식 1 파일·이전 코드 호환).
-/// - 길이(durationFrames)는 따로 저장한다. 일반 삭제는 길이를 바꾸지 않는다.
+/// - 길이(durationFrames)는 따로 저장한다. task 246(R-53, D-020 개정): 편집은 쓰지 않는 끝 길이를 만들지 않는다 — 편집 전에 끝 꼬리가 없었으면
+///   편집 뒤 길이는 남은 내용의 끝(contentEnd)이다(내부 빈틈은 그대로). 이전에 저장된 끝 꼬리(길이 > 내용 끝)는 열 때 고치지 않고 편집도 그대로 둔다.
 /// - 편집은 대상 클립의 "묶음"(연결된 쌍이면 둘, 아니면 하나)에 함께 적용된다.
 ///   - 삽입: 첫 영상 레인 클립의 시작(또는 끝)에 리플 삽입하고, 그 지점 이후 모든 레인의 클립을 민다. 그 지점에 걸친 클립이 있으면 거부한다.
 ///   - 놓기: 고른 레인의 고른 위치에 놓는다(리플 없음). 겹치면 거부한다.
@@ -698,7 +699,19 @@ public struct Timeline: Sendable, Equatable {
     func checked(_ t: Timeline) throws -> Timeline {
         guard t.withinFrameLimit else { throw EditError.frameLimit }
         guard t.isValid else { throw EditError.overlap }
-        return t
+        return t.endAdjusted(from: self)
+    }
+    /// task 246 (R-53): the last frame used by timeline content — video and still-image clips, linked and independent audio, subtitles and
+    /// Spectrum items. Registered media that no item uses does not count.
+    public var contentEnd: Int {
+        max(clips.map(\.end).max() ?? 0, audioClips.map(\.end).max() ?? 0, subtitles.map(\.end).max() ?? 0, spectra.map(\.end).max() ?? 0)
+    }
+    /// task 246 (R-53, revised D-020): an edit never creates unused trailing duration. If `before` had no tail (duration == its content end),
+    /// the result ends at its own content end; internal gaps and positions are untouched. A tail that already existed before the edit
+    /// (a project saved under the earlier D-020 rule) is left exactly as the operation produced it, so saved tails are never silently removed.
+    func endAdjusted(from before: Timeline) -> Timeline {
+        guard before.durationFrames == before.contentEnd, durationFrames > contentEnd else { return self }
+        return rebuilt(duration: contentEnd)
     }
     /// 지점 p에 묶음이 아닌 클립·자막이 걸쳐 있는가(start < p < end, 모든 레인)
     func crossing(at p: Int, excluding ids: Set<UUID>) -> Bool {
@@ -1017,7 +1030,7 @@ public struct Timeline: Sendable, Equatable {
     public func lifting(clip id: UUID) throws -> Timeline {
         guard clip(id) != nil else { throw EditError.unknownClip }
         let ids = Set(group(of: id).map(\.id))
-        return rebuilt(video: clips.filter { !ids.contains($0.id) }, audio: audioClips.filter { !ids.contains($0.id) })
+        return rebuilt(video: clips.filter { !ids.contains($0.id) }, audio: audioClips.filter { !ids.contains($0.id) }).endAdjusted(from: self)   // task 246 (R-53)
     }
 
     /// 리플 삭제: 묶음이 차지한 구간 [가장 이른 시작, 가장 늦은 끝)을 모든 레인에서 닫고 뒤를 당긴다. 타임라인 길이가 그만큼 줄어든다.
@@ -1169,6 +1182,9 @@ public struct EditHistory: Sendable {
     public var canRedo: Bool { !redoStack.isEmpty && gestureBase == nil }
     public var inGesture: Bool { gestureBase != nil }
     public var undoDepth: Int { undoStack.count }
+    /// task 246 (R-52): the timeline Undo / Redo would restore, without changing the history (nil when it cannot run).
+    public var undoTarget: Timeline? { canUndo ? undoStack.last?.timeline : nil }
+    public var redoTarget: Timeline? { canRedo ? redoStack.last?.timeline : nil }
 
     /// 실행 취소 대상이 아닌 변경(미디어 등록 등)
     public mutating func replaceWithoutUndo(_ t: Timeline) { current = Entry(timeline: t, focus: current.focus) }
