@@ -4,10 +4,10 @@ import Foundation
 import os
 
 /// 자막이 있는 내보내기(2026-10-22, 구조 R, docs/SUBTITLE-DESIGN.md §41–§43). 자막이 없는 프로젝트는 지금까지의 내보내기 세션 경로를 그대로 쓴다.
-/// 경로: 기본 합성기(계획의 videoComposition 그대로) 리더 → 타임라인 30 fps 격자의 모든 프레임으로 펼치기 → 자막 발자국 안만 4:2:0으로 합성 → AVAssetWriter.
-/// - 리더 출력: 420v, 색 공간 709 선언(AVVideoColorPropertiesKey). 지금 내보내기 세션과 같은 값이 나온다(태그 있는 601·709·태그 없는 원본,
-///   한 레이어·두 레이어에서 ±1 코드 안, §42). 지금 내보내기처럼 값은 기본 합성기가 낸 그대로이고 출력은 709로 태그한다.
-///   (지금 내보내기는 진짜 601로 태그된 원본을 709로 변환하지 않는다 — 두 경로가 같게 그렇다. §42의 알려진 제품 문제.)
+/// 경로: 계획의 renderingVideoComposition(task 251: ProductFrameCompositor) 리더 → 타임라인 30 fps 격자의 모든 프레임으로 펼치기 → 자막 발자국 안만 4:2:0으로 합성 → AVAssetWriter.
+/// - 리더 출력: 420v, 색 공간 709 선언(AVVideoColorPropertiesKey). task 251(소유자 승인 SDR 색 정책): 합성기가 원본마다 선언(없으면 정책 추정)된
+///   원색·전달 함수·행렬로 해석해 BT.709로 실제 변환한 값을 내고 709로 태그한다(SourceColorPolicy, 내보내기 세션 경로와 같은 합성기).
+///   그 전에는 기본 합성기가 601 코드값을 그대로 넘겨 709로만 태그됐다(§42의 알려진 제품 문제, task 250에서 수치화, task 251에서 재현).
 /// - 펼치기: 프레임 k에는 PTS ≤ k/30(유리수 비교)인 마지막 리더 표본을 쓴다. 리더는 바뀌지 않은 프레임(원본 반복·빈틈 검정 이어짐)을
 ///   다시 내지 않고 표본 길이도 비어 있다(§40). 빈틈 시작에는 검정 표본이 오므로 앞 그림을 빈틈 위로 늘리지 않는다.
 /// - 자막이 없는 프레임은 리더 버퍼를 그대로 다시 넣는다(같은 객체, 바꾸지 않음). 자막이 있는 프레임은 쓰기 풀의 새 버퍼에 복사한 뒤 그린다.
@@ -38,7 +38,7 @@ enum SubtitleExporter {
         var vs: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: pixelFormat]
         vs[AVVideoColorPropertiesKey] = color709
         let vOut = AVAssetReaderVideoCompositionOutput(videoTracks: try await p.composition.loadTracks(withMediaType: .video), videoSettings: vs)
-        vOut.videoComposition = p.videoComposition; vOut.alwaysCopiesSampleData = false
+        vOut.videoComposition = p.renderingVideoComposition; vOut.alwaysCopiesSampleData = false
         reader.add(vOut)
         var aOut: AVAssetReaderAudioMixOutput?
         let aTracks = try await p.composition.loadTracks(withMediaType: .audio)

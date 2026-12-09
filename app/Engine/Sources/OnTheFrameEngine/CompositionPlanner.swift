@@ -26,6 +26,13 @@ public struct PlannedComposition: @unchecked Sendable {
     /// 스펙트럼(2026-10-25, SP-1A 1단계): 계획에 함께 들고 간다. 내보내기 그리기는 아직 없어 ExportService가 이것이 있으면 대상 파일 전에 거부한다
     /// (조용히 빼고 내보내지 않음). 프리뷰 그리기도 아직 없다(앱은 스펙트럼이 든 프로젝트를 열지 않는다).
     public var spectra: [SpectrumItem] = []
+    /// Task 251: the video composition Preview items and both Export paths render with (`ProductFrameCompositor`, or the built-in
+    /// compositor with BT.709 colour properties when a source is outside the SDR normalizer). nil = `videoComposition` (image preview and
+    /// experimental plans). `videoComposition` stays the structural built-in description (instructions, layer tracks, transforms).
+    var renderingComposition: AVVideoComposition? = nil
+    /// Task 251 diagnostics: which rendering route the plan uses and, for the fallback, why.
+    public var colorRoute: String = "structural"
+    public var renderingVideoComposition: AVVideoComposition { renderingComposition ?? videoComposition }
 }
 
 public enum PlanError: Error, CustomStringConvertible {
@@ -45,8 +52,9 @@ public enum PlanError: Error, CustomStringConvertible {
 /// 빈틈(D-020): 영상·소리 트랙 모두 빈 구간을 넣고, 그 구간의 영상 지시는 레이어 없이 검정 배경이다(소리 없음).
 /// A-012: 영상 트랙은 영상 레인, 소리 트랙은 오디오 레인에서 따로 만든다(레인마다 빈틈이 다를 수 있음).
 /// A-014: 영상 레인이 여럿이면 각 시각에 클립이 있는 가장 위 레인만 보인다(A-015부터는 화면 전체를 덮는 가장 위 클립까지 쌓는다).
-/// A-015: 클립 크기·위치(ClipTransform)는 레이어 지시의 변형으로 넣고, 쌓음 깊이마다 영상 트랙을 하나 둔다(layeredSegments). 기본 합성기를 쓴다.
-/// 사용자 정의 합성기는 쓰지 않는다. 오디오 레인은 레인마다 소리 트랙을 두고 오디오 믹스로 음량을 정한다
+/// A-015: 클립 크기·위치(ClipTransform)는 레이어 지시의 변형으로 넣고, 쌓음 깊이마다 영상 트랙을 하나 둔다(layeredSegments).
+/// task 251(소유자 승인 2026-12-09): `videoComposition`은 기본 합성기 기준의 구조 기술로 그대로 두고, 프리뷰·두 내보내기 경로는
+/// 같은 지시·트랙·변형을 옮긴 `renderingVideoComposition`(ProductFrameCompositor: 원본 색 선언/정책 → BT.709 실제 변환, 가장자리 전체 덮기)으로 그린다. 오디오 레인은 레인마다 소리 트랙을 두고 오디오 믹스로 음량을 정한다
 /// (2026-10-11부터 레인 음량 × 클립 음량 × 클립 페이드의 선형 경사, volumeRamps).
 /// composition 길이는 타임라인 길이(durationFrames)와 같다(앞·중간·끝 빈틈 포함). 클립이 하나도 없으면 만들지 않는다.
 /// 끝 빈틈: AVComposition은 트랙 끝의 빈 구간을 길이에 넣지 않는다(검사로 확인: 360프레임 타임라인이 270프레임이 됨).
@@ -96,6 +104,35 @@ public enum CompositionPlanner {
             return ins
         }
         var instructions: [AVVideoCompositionInstruction] = []
+        // task 251: the rendering instructions mirror `instructions` one for one (same time ranges, tracks, static transforms)
+        var renderInstructions: [SharedFramePreviewInstruction] = []
+        var renderBlocker: String?
+        var declCache: [UUID: Result<SourceColorDeclaration, SourceColorPolicy.Outside>] = [:]
+        func declaration(_ id: UUID, _ v: AVAssetTrack) async throws -> SourceColorDeclaration {
+            let r: Result<SourceColorDeclaration, SourceColorPolicy.Outside>
+            if let c = declCache[id] { r = c } else {
+                let fds = try await v.load(.formatDescriptions).filter { CMFormatDescriptionGetMediaType($0) == kCMMediaType_Video }
+                var found: Result<SourceColorDeclaration, SourceColorPolicy.Outside> = .failure(.init("no video format description"))
+                for (i, fd) in fds.enumerated() {
+                    let d = SourceColorPolicy.declaration(fd)
+                    if i == 0 { found = d; continue }
+                    if case .success(let a) = found, case .success(let b) = d, a == b { continue }
+                    if case .failure = found { break }
+                    found = .failure(.init("format descriptions disagree")); break
+                }
+                declCache[id] = found; r = found
+            }
+            switch r {
+            case .success(let d): return d
+            case .failure(let why):
+                if renderBlocker == nil { renderBlocker = "\(media[id]?.name ?? "?"): \(why)" }
+                return .bt709   // placeholder; the plan then renders on the built-in fallback route
+            }
+        }
+        func black(_ r: CMTimeRange) {
+            instructions.append(blackInstruction(r))
+            renderInstructions.append(SharedFramePreviewInstruction(timeRange: r, layers: []))
+        }
 
         // 영상(A-015): 각 시각에 위 레인부터 클립을 쌓고, 출력 화면 전체를 덮는 클립에서 멈춘다(그 아래는 보이지 않으므로 넣지 않음).
         // 쌓은 깊이 d의 클립은 영상 트랙 d에 넣는다. 트랙 0은 늘 가장 위 레이어라, 변형이 없고 16:9 원본이면 A-014의 한 트랙 구성과 같다.
@@ -115,7 +152,7 @@ public enum CompositionPlanner {
             if seg.start > cursor {   // 어느 레인에도 영상이 없는 구간: 빈 구간 + 검정
                 let g = CMTimeRange(start: settings.time(cursor), duration: settings.time(seg.start - cursor))
                 vt.insertEmptyTimeRange(g); cursors[0] = seg.start
-                instructions.append(blackInstruction(g))
+                black(g)
             }
             cursor = seg.end
             // task 246 (timeline end policy, owner approval 2026-12-08): at the exact timeline end the player shows the composition at time
@@ -140,6 +177,7 @@ public enum CompositionPlanner {
             let head = endSpans == nil ? r : CMTimeRange(start: r.start, duration: r.duration - one)
             let tail = CMTimeRange(start: r.end - one, duration: one)
             var layers: [AVVideoCompositionLayerInstruction] = [], tailLayers: [AVVideoCompositionLayerInstruction] = []
+            var renderLayers: [SharedFramePreviewInstruction.Layer] = [], renderTail: [SharedFramePreviewInstruction.Layer] = []
             for (d, c) in seg.layers.enumerated() {
                 guard let m = media[c.mediaID] else { throw PlanError.missingMedia(c.mediaID) }
                 let (_, v, _, vr, _) = try await load(c.mediaID)
@@ -149,6 +187,7 @@ public enum CompositionPlanner {
                 let src = CMTimeRange(start: vr.start + settings.time(c.sourceIn), duration: head.duration)
                 if head.duration > .zero { do { try tr.insertTimeRange(src, of: v, at: r.start) } catch { throw PlanError.insertFailed("video \(m.name): \(error.localizedDescription)") } }
                 let transform = layerTransform(m, c.effectiveTransform, render: settings.renderSize)
+                let renderLayer = SharedFramePreviewInstruction.Layer(trackID: tr.trackID, transform: transform, declaration: try await declaration(c.mediaID, v))
                 if let spans = endSpans {
                     let last = CMTimeRange(start: src.end, duration: spans[d])
                     do { try tr.insertTimeRange(last, of: v, at: tail.start) } catch { throw PlanError.insertFailed("video end \(m.name): \(error.localizedDescription)") }
@@ -156,11 +195,13 @@ public enum CompositionPlanner {
                     let tl = AVMutableVideoCompositionLayerInstruction(assetTrack: tr)
                     tl.setTransform(transform, at: tail.start)
                     tailLayers.append(tl)
+                    renderTail.append(renderLayer)
                 }
                 cursors[d] = seg.end
                 let li = AVMutableVideoCompositionLayerInstruction(assetTrack: tr)
                 li.setTransform(transform, at: r.start)
                 layers.append(li)
+                renderLayers.append(renderLayer)
             }
             if head.duration > .zero {
                 let ins = AVMutableVideoCompositionInstruction()
@@ -168,6 +209,7 @@ public enum CompositionPlanner {
                 ins.backgroundColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
                 ins.layerInstructions = layers
                 instructions.append(ins)
+                renderInstructions.append(SharedFramePreviewInstruction(timeRange: head, layers: renderLayers))
             }
             if endSpans != nil {
                 let ti = AVMutableVideoCompositionInstruction()
@@ -175,6 +217,7 @@ public enum CompositionPlanner {
                 ti.backgroundColor = CGColor(red: 0, green: 0, blue: 0, alpha: 1)
                 ti.layerInstructions = tailLayers
                 instructions.append(ti)
+                renderInstructions.append(SharedFramePreviewInstruction(timeRange: tail, layers: renderTail))
             }
         }
         // 끝 빈틈(영상 클립이 하나도 없으면 전체): 영상이 있는 원본의 프레임 단위 구간으로 채우고 레이어 없는 검정 지시로 가린다
@@ -190,11 +233,14 @@ public enum CompositionPlanner {
                     catch { throw PlanError.insertFailed("trailing gap: \(error.localizedDescription)") }
                     pos += k
                 }
-                instructions.append(blackInstruction(CMTimeRange(start: settings.time(cursor), duration: settings.time(t.durationFrames - cursor))))
+                black(CMTimeRange(start: settings.time(cursor), duration: settings.time(t.durationFrames - cursor)))
                 hasVideo = true
             }
         }
         if !hasVideo, cursor == 0 { comp.removeTrack(vt) }
+        // Task 251 (owner-approved SDR colour policy): fill missing source colour declarations on the composition's own video tracks
+        // (sources are not modified; declared values win). The rendering video composition (below) converts every layer to BT.709.
+        try await SourceColorPolicy.apply(to: tracks.filter { t in comp.tracks.contains { $0 === t } })
 
         // 오디오 레인(A-014): 음소거하지 않은 레인마다, 그 레인 클립의 원본 (표본율, 채널 수)마다 소리 트랙 하나. 클립은 레인 위치대로,
         // 그 밖의 구간은 같은 표본율·채널 수의 무음 원본으로 채운다(빈 편집을 쓰지 않음). 이 Mac에서 관찰한 것(A-014 기록):
@@ -310,9 +356,36 @@ public enum CompositionPlanner {
         vc.renderSize = settings.renderSize
         vc.frameDuration = settings.frameDuration
         vc.instructions = instructions
+        // task 251: rendering route. Every source inside the SDR normalizer → ProductFrameCompositor; otherwise the whole plan keeps the
+        // built-in compositor with BT.709 colour properties (out-of-scope sources, e.g. HDR; not verified).
+        var rendering: AVVideoComposition? = nil
+        var route = "noVideo"
+        if hasVideo, renderBlocker == nil, settings.renderSize != CGSize(width: SourceColorNormalizer.outputWidth, height: SourceColorNormalizer.outputHeight) {
+            renderBlocker = "render size \(settings.renderSize) (the normalizer renders 1920×1080 only)"
+        }
+        if hasVideo {
+            if let blocker = renderBlocker {
+                let f = vc.mutableCopy() as! AVMutableVideoComposition
+                SourceColorPolicy.setOutput(f)
+                rendering = f.copy() as? AVVideoComposition
+                route = "builtin709Fallback(\(blocker))"
+            } else {
+                let n = AVMutableVideoComposition()
+                n.customVideoCompositorClass = ProductFrameCompositor.self
+                n.renderSize = settings.renderSize
+                n.frameDuration = settings.frameDuration
+                n.instructions = renderInstructions
+                // The compositor's output colour (it tags BT.709). Without these, AVAssetExportSession re-derived the output matrix from a
+                // source declaring BT.709 primaries with the BT.601 matrix and wrote a BT.601-matrix file (task 251 B2 color-b2a1, T251-SD601m 4a).
+                SourceColorPolicy.setOutput(n)
+                rendering = n.copy() as? AVVideoComposition
+                route = "productNormalizer"
+            }
+        }
         return PlannedComposition(composition: comp.copy() as! AVComposition, videoComposition: vc.copy() as! AVVideoComposition,
                                   durationFrames: t.durationFrames, settings: settings, hasAudio: anyAudio, audioMix: mix, hasVideo: hasVideo, assets: keep,
-                                  subtitles: t.renderedSubtitles, spectra: t.spectra)   // 빈 자막은 그리지 않는다(D-037)
+                                  subtitles: t.renderedSubtitles, spectra: t.spectra,   // 빈 자막은 그리지 않는다(D-037)
+                                  renderingComposition: rendering, colorRoute: route)
     }
 
     /// task 246 (timeline end policy): source span δ for the last timeline frame whose source TRACK time is `s`: half the distance from `s`

@@ -416,6 +416,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await StickyRulerSelfTest.run(folder: folder) }
             return
         }
+        if args.contains("-OTFColorFidelityTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 251 colour fidelity + edge diagnostics (DEBUG)
+            Task { await ColorFidelitySelfTest.run(folder: folder) }
+            return
+        }
+        if args.contains("-OTFPresentationDiagnosticT251"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 251 S1 Preview presentation diagnostic (DEBUG, no product change)
+            Task { await PresentationDiagnosticT251.run(folder: folder) }
+            return
+        }
         if args.contains("-OTFExportContractTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 250 shared composition contract + fidelity stage probe (DEBUG)
             Task { await ExportContractSelfTest.run(folder: folder) }
             return

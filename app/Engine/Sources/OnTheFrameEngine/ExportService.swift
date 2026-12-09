@@ -302,7 +302,7 @@ public enum ExportService {
         guard let session = AVAssetExportSession(asset: p.composition, presetName: AVAssetExportPreset1920x1080) else {
             return (.failure(ExportFailure.export("export session")), false)
         }
-        session.videoComposition = p.videoComposition
+        session.videoComposition = p.renderingVideoComposition   // task 251: ProductFrameCompositor (BT.709 conversion, full edges)
         session.audioMix = p.audioMix   // 오디오 레인 음량(A-014)
         session.shouldOptimizeForNetworkUse = false
         let injected = OSAllocatedUnfairLock(initialState: false)

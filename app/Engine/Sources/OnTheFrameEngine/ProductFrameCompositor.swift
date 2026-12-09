@@ -1,0 +1,123 @@
+import AVFoundation
+import CoreMedia
+import CoreVideo
+import Foundation
+import os
+
+// Task 251 (owner approval 2026-12-09: connect the existing custom compositor; full primaries conversion) — product frame compositor.
+//
+// Release code. `CompositionPlanner.plan` builds, next to its built-in-compositor video composition (kept unchanged as the structural
+// description that DEBUG tools and the P1 adapter read), a rendering video composition that uses this compositor. Preview items and both
+// Export paths (AVAssetExportSession, SubtitleExporter reader) use `PlannedComposition.renderingVideoComposition`.
+// - Rendering: the existing `SourceColorNormalizer.render(layers:into:)` (no overlay): every layer is decoded with its own declared or
+//   policy-inferred colour (`SourceColorPolicy`), converted to BT.709 (primaries, transfer convention, matrix) and composited bottom-first
+//   over black. Layer edges use the full transformed rectangle (`NormalizerLayer.fullRectangleEdges`, the task 251 edge correction).
+// - Request lifecycle: the existing `SharedFrameRequestLedger` / `SharedFrameRequestLifecycle` (task 158–167, unchanged). One normalizer
+//   (one CIContext, NON_SHARED) per compositor instance, created on first render.
+// - Instructions: `SharedFramePreviewInstruction` (immutable per-instruction layers: track, static transform, declaration), built by the planner.
+// - Source frames: requested as video-range 4:2:0 (AVFoundation converts full-range frames). The plan-time declaration is authoritative;
+//   when a decoded frame carries different colour attachments (e.g. a decoder default on an untagged source), a new pixel buffer that shares
+//   the same IOSurface is tagged with the declaration (the source buffer and its pixels are never modified) and the event is counted.
+
+/// Counters for diagnostics and self-tests (process-wide, all compositor instances).
+public struct ProductFrameCompositorCounters: Sendable, Equatable {
+    public var rendered = 0
+    public var retagged = 0
+    public var failed = 0
+    public var renderNanos: UInt64 = 0
+    public var firstRetag: String?
+    public var firstFailure: String?
+}
+
+final class ProductFrameCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
+    static let counters = OSAllocatedUnfairLock(initialState: ProductFrameCompositorCounters())
+    /// Snapshot of the process-wide counters.
+    static func snapshot() -> ProductFrameCompositorCounters { counters.withLock { $0 } }
+
+    var canConformColorOfSourceFrames: Bool { true }   // per-source colour attachments reach the compositor (as P1 / S1, task 134)
+    let sourcePixelBufferAttributes: [String: any Sendable]? = [
+        kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange],
+        kCVPixelBufferIOSurfacePropertiesKey as String: [String: Int](),
+    ]
+    let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [String: Int](),
+    ]
+    private let queue = DispatchQueue(label: "dev.ontheframe.product-frame-compositor")
+    private let lock = NSLock()
+    private var renderContext: AVVideoCompositionRenderContext?   // guarded by `lock`
+    private let ledger = SharedFrameRequestLedger<AVAsynchronousVideoCompositionRequest>()
+    private var normalizer: SourceColorNormalizer?                 // used only on `queue`
+
+    func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) { lock.lock(); renderContext = newRenderContext; lock.unlock() }
+
+    func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
+        let admitted = ledger.admit(request)
+        queue.async { [self] in
+            ledger.process(admitted.id, captured: admitted.generation, render: { self.compose($0) },
+                           deliver: { SharedFrameRequestLifecycle.deliver($0, to: $1) })
+        }
+    }
+
+    func cancelAllPendingVideoCompositionRequests() {
+        ledger.cancelAll { $0.finishCancelledRequest() }
+    }
+
+    private func fail(_ detail: String) -> Result<CVPixelBuffer, SharedFramePreviewError> {
+        Self.counters.withLock { $0.failed += 1; if $0.firstFailure == nil { $0.firstFailure = detail } }
+        return .failure(.render(detail))
+    }
+
+    /// A buffer whose colour attachments state `d`: `src` itself when they already do, otherwise a new buffer on the same IOSurface.
+    static func declared(_ src: CVPixelBuffer, _ d: SourceColorDeclaration) -> Result<CVPixelBuffer, SourceColorPolicy.Outside> {
+        func tag(_ k: CFString) -> String? { var mode = CVAttachmentMode.shouldPropagate; return CVBufferCopyAttachment(src, k, &mode) as? String }
+        let have = (tag(kCVImageBufferColorPrimariesKey), tag(kCVImageBufferTransferFunctionKey), tag(kCVImageBufferYCbCrMatrixKey))
+        if have.0 == d.primaries.rawValue, have.1 == d.transfer.rawValue, have.2 == d.matrix.rawValue { return .success(src) }
+        guard let surface = CVPixelBufferGetIOSurface(src)?.takeUnretainedValue() else { return .failure(.init("source frame without IOSurface")) }
+        var made: Unmanaged<CVPixelBuffer>?
+        guard CVPixelBufferCreateWithIOSurface(nil, surface, nil, &made) == kCVReturnSuccess, let copy = made?.takeRetainedValue() else {
+            return .failure(.init("IOSurface pixel buffer"))
+        }
+        CVBufferPropagateAttachments(src, copy)
+        for (k, v) in d.attachments { CVBufferSetAttachment(copy, k as CFString, v as CFString, .shouldPropagate) }
+        let detail = "buffer \(have.0 ?? "-")/\(have.1 ?? "-")/\(have.2 ?? "-") declared \(d.primaries.rawValue)/\(d.transfer.rawValue)/\(d.matrix.rawValue)"
+        counters.withLock { $0.retagged += 1; if $0.firstRetag == nil { $0.firstRetag = detail } }
+        return .success(copy)
+    }
+
+    /// Renders one request on `queue` into a render-context buffer.
+    private func compose(_ r: AVAsynchronousVideoCompositionRequest) -> Result<CVPixelBuffer, SharedFramePreviewError> {
+        guard let ins = r.videoCompositionInstruction as? SharedFramePreviewInstruction else { return fail("unexpected instruction") }
+        lock.lock(); let ctx = renderContext; lock.unlock()
+        guard let ctx, let out = ctx.newPixelBuffer() else { return fail("no output buffer") }
+        var layers: [NormalizerLayer] = []
+        for l in ins.layers.reversed() {   // bottom layer first
+            guard let src = r.sourceFrame(byTrackID: l.trackID) else { return fail("source frame nil, track \(l.trackID) at \(r.compositionTime.seconds)") }
+            guard CVPixelBufferGetPixelFormatType(src) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange else {
+                return fail("source pixel format \(CVPixelBufferGetPixelFormatType(src)), track \(l.trackID)")
+            }
+            switch Self.declared(src, l.declaration) {
+            case .success(let pb):
+                layers.append(NormalizerLayer(pixelBuffer: pb, declaration: l.declaration, transform: l.transform, opacity: 1, fullRectangleEdges: true))
+            case .failure(let why):
+                return fail("\(why), track \(l.trackID)")
+            }
+        }
+        do {
+            if normalizer == nil { normalizer = try SourceColorNormalizer() }
+            guard let normalizer else { return fail("normalizer unavailable") }
+            let start = DispatchTime.now().uptimeNanoseconds
+            _ = try normalizer.render(layers: layers, into: out)
+            // Task 251 S2 (owner approval 2026-12-09, S1/D1 evidence): describe the colour space the pixels were actually rendered into.
+            // Decoder and built-in-compositor buffers carry kCVImageBufferCGColorSpaceKey; without it AVPlayerLayer presented these
+            // buffers with a ~2.4 curve instead of the HDTV (gamma 1.961) interpretation (D1 variant C′ restored it). Pixels, format and the
+            // BT.709 string tags are unchanged; set on every frame so a reused pool buffer always carries the current value.
+            CVBufferSetAttachment(out, kCVImageBufferCGColorSpaceKey, normalizer.destinationSpace, .shouldPropagate)
+            let nanos = DispatchTime.now().uptimeNanoseconds &- start
+            Self.counters.withLock { $0.rendered += 1; $0.renderNanos &+= nanos }
+            return .success(out)
+        } catch {
+            return fail("\(error)")
+        }
+    }
+}

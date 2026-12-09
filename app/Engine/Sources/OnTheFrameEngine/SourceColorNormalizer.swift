@@ -61,6 +61,12 @@ struct NormalizerLayer {
     let declaration: SourceColorDeclaration
     let transform: CGAffineTransform
     let opacity: Double
+    /// Task 251 (owner-approved product compositor): cover the whole transformed source rectangle. The source edge pixels are extended
+    /// (`clampedToExtent`) before the transform and the result is cropped to the transformed rectangle snapped with the pixel-centre rule
+    /// (left/top = floor(e + 0.5), right/bottom = ceil(e − 0.5)) — the `fullRectangle` rule of the experimental compositor. The transform,
+    /// sample positions and near edges are unchanged and nothing is drawn outside the rectangle. Axis-aligned transforms only; any other
+    /// transform keeps the default Core Image edge. false (default) = the earlier behaviour (P1, DEBUG paths unchanged).
+    var fullRectangleEdges = false
 }
 
 /// Premultiplied 8-bit RGBA raster in sRGB (the form produced by the subtitle/Spectrum renderers). Memory row 0 is the TOP row
@@ -144,8 +150,18 @@ final class SourceColorNormalizer {
             let srcH = CGFloat(CVPixelBufferGetHeight(pb))
             let toTopLeft = CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -srcH)
             let toBottomLeft = CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(h))
-            let placed = CIImage(cvPixelBuffer: pb, options: [.colorSpace: space])
-                .transformed(by: toTopLeft.concatenating(layer.transform).concatenating(toBottomLeft))
+            var placed = CIImage(cvPixelBuffer: pb, options: [.colorSpace: space])
+            let t = layer.transform
+            let axisAligned = (abs(t.b) < 1e-9 && abs(t.c) < 1e-9) || (abs(t.a) < 1e-9 && abs(t.d) < 1e-9)
+            let snap = layer.fullRectangleEdges && axisAligned
+            if snap { placed = placed.clampedToExtent() }
+            placed = placed.transformed(by: toTopLeft.concatenating(t).concatenating(toBottomLeft))
+            if snap {
+                let r = CGRect(x: 0, y: 0, width: CGFloat(CVPixelBufferGetWidth(pb)), height: srcH).applying(t)   // top-left output pixels
+                let x0 = (r.minX + 0.5).rounded(.down), y0 = (r.minY + 0.5).rounded(.down)
+                let x1 = (r.maxX - 0.5).rounded(.up), y1 = (r.maxY - 0.5).rounded(.up)
+                placed = placed.cropped(to: CGRect(x: x0, y: CGFloat(h) - y1, width: max(0, x1 - x0), height: max(0, y1 - y0)))
+            }
             if layer.opacity >= 1 { image = placed.composited(over: image) }
             else if layer.opacity > 0 {
                 let mixed = image.cropped(to: placed.extent).applyingFilter("CIDissolveTransition",

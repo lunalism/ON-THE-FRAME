@@ -344,7 +344,7 @@ enum PreviewProbe {
     static func framesSequence(_ p: PlannedComposition, at frames: [Int], followUpSeconds: Double = 0) async throws -> [Frame?] {
         let followUpSeconds = followUpSeconds > 0 ? followUpSeconds : min(2, Double(ProcessInfo.processInfo.environment["OTF_DIAG_FOLLOWUP"] ?? "") ?? 0)
         let item = AVPlayerItem(asset: p.composition)
-        item.videoComposition = p.videoComposition
+        item.videoComposition = p.renderingVideoComposition   // task 251: the product Preview item renders with the plan's rendering composition
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
         item.add(output)
         let player = AVPlayer(playerItem: item)

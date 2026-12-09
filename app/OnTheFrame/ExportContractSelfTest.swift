@@ -137,7 +137,15 @@ enum ExportContractSelfTest {
         }
         report.check("\(name).installedIsCurrentPlan", comp === installed.composition, "item asset is the installed plan's composition")
         let export = try await CompositionPlanner.plan(s.timeline, media: s.mediaByID, settings: s.settings)
-        let ivc = item.videoComposition, evc = export.videoComposition
+        // task 251: the item renders with the installed plan's rendering composition (ProductFrameCompositor); frames are resolved on the
+        // plans' structural built-in descriptions, which the rendering instructions mirror one for one.
+        let ivc = item.videoComposition, evc = export.renderingVideoComposition
+        func cls(_ v: AVVideoComposition?) -> String { v.map { $0.customVideoCompositorClass.map { String(reflecting: $0) } ?? "builtin" } ?? "none" }
+        let renderingOK = cls(ivc) == cls(installed.renderingVideoComposition) && cls(ivc) == cls(evc) && installed.colorRoute == export.colorRoute
+            && ivc?.instructions.count == installed.renderingVideoComposition.instructions.count
+            && installed.renderingVideoComposition.instructions.count == installed.videoComposition.instructions.count
+        report.check("\(name).renderingComposition", renderingOK,
+                     "item \(cls(ivc)) installed \(cls(installed.renderingVideoComposition)) export \(cls(evc)) route \(installed.colorRoute)/\(export.colorRoute) instructions \(ivc?.instructions.count ?? -1)/\(installed.renderingVideoComposition.instructions.count)/\(installed.videoComposition.instructions.count)")
         let geometryOK = ivc.map { $0.renderSize == evc.renderSize && $0.frameDuration == evc.frameDuration } ?? false
         report.check("\(name).durationAndGeometry", installed.durationFrames == export.durationFrames && geometryOK
                      && CMTimeCompare(comp.duration, export.composition.duration) == 0 && installed.hasVideo == export.hasVideo && installed.hasAudio == export.hasAudio,
@@ -146,8 +154,8 @@ enum ExportContractSelfTest {
                      "installed \(installed.subtitles.count) export \(export.subtitles.count)")
         var bad: [String] = [], table: [String] = []
         for k in frames {
-            let p = resolve(composition: comp, video: ivc, mix: item.audioMix, frame: k)
-            let e = resolve(composition: export.composition, video: evc, mix: export.audioMix, frame: k)
+            let p = resolve(composition: comp, video: installed.videoComposition, mix: item.audioMix, frame: k)
+            let e = resolve(composition: export.composition, video: export.videoComposition, mix: export.audioMix, frame: k)
             table.append("f\(k): \(e)")
             if p != e { bad.append("f\(k) preview \(p) ≠ export \(e)") }
         }
@@ -317,7 +325,7 @@ enum ExportContractSelfTest {
             var vs: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: SubtitleExporter.pixelFormat]
             vs[AVVideoColorPropertiesKey] = SubtitleExporter.color709
             let vOut = AVAssetReaderVideoCompositionOutput(videoTracks: try await plan.composition.loadTracks(withMediaType: .video), videoSettings: vs)
-            vOut.videoComposition = plan.videoComposition; vOut.alwaysCopiesSampleData = false
+            vOut.videoComposition = plan.renderingVideoComposition; vOut.alwaysCopiesSampleData = false   // task 251: same as SubtitleExporter
             reader.add(vOut)
             if reader.startReading() {
                 while let sample = vOut.copyNextSampleBuffer() {

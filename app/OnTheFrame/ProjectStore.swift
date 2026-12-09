@@ -3014,7 +3014,7 @@ final class ProjectStore {
                 // P1(D-051): 플래그가 꺼져 있으면 아무 작업도 하지 않는다(대기 지점도 없음). 켜져 있으면 계획 전체를 적응하고,
                 // 적격하지 않거나 실패하면 이 항목 전체가 기존 video composition을 쓴다(항목 안에서 경로를 바꾸지 않는다).
                 var p1Path: PreviewRenderPath = .legacyFlagDisabled
-                var p1VideoComposition = plan.videoComposition
+                var p1VideoComposition = plan.renderingVideoComposition   // task 251: 제품 합성기(원본 색 → BT.709, 가장자리 전체)
                 var diagSelectedAt: UInt64?   // task 216: set only when the P1 selection ran and diagnostics are on
                 if Self.productionPreviewP1Enabled && plan.hasVideo {
                     let selection = await SharedFramePreview.select(plan: plan, enabled: true)
@@ -3029,16 +3029,16 @@ final class ProjectStore {
                         return
                     }
                     p1Path = selection.path
-                    p1VideoComposition = selection.videoComposition
+                    if case .sharedFrameP1 = selection.path { p1VideoComposition = selection.videoComposition }   // 부적격·실패: 제품 렌더링 composition 그대로
                     if case .legacyAdaptationFailed(let detail) = p1Path { Self.log.error("P1 adaptation failed: \(detail, privacy: .public)") }
                 }
                 #endif
                 self.currentPlan = plan
                 let item = AVPlayerItem(asset: plan.composition)
                 #if DEBUG
-                if plan.hasVideo { item.videoComposition = p1VideoComposition }   // 플래그 꺼짐·부적격·실패: plan.videoComposition 그대로
+                if plan.hasVideo { item.videoComposition = p1VideoComposition }   // 플래그 꺼짐·부적격·실패: plan.renderingVideoComposition 그대로
                 #else
-                if plan.hasVideo { item.videoComposition = plan.videoComposition }   // 소리 파일만 있으면 영상 트랙이 없다(검정)
+                if plan.hasVideo { item.videoComposition = plan.renderingVideoComposition }   // 소리 파일만 있으면 영상 트랙이 없다(검정). task 251: 제품 합성기
                 #endif
                 item.audioMix = plan.audioMix   // 오디오 레인 음량(A-014, 내보내기와 같은 믹스)
                 #if DEBUG

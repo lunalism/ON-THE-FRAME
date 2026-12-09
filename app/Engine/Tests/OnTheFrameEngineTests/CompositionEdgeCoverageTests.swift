@@ -61,13 +61,15 @@ final class CompositionEdgeCoverageTests: XCTestCase {
     struct Luma { let w: Int, h: Int, y: [UInt8]
         func at(_ x: Int, _ yy: Int) -> Int { Int(y[yy * w + x]) } }
 
-    /// 계획한 composition의 프레임 k를 내보내기와 같은 리더 설정(420v, 709 색 속성, 계획의 videoComposition)으로 읽는다.
+    /// 계획한 composition의 프레임 k를 내보내기와 같은 리더 설정(420v, 709 색 속성, 내보내기가 쓰는 계획의 composition)으로 읽는다.
+    /// task 251: 내보내기는 `renderingVideoComposition`(ProductFrameCompositor)을 쓴다. 판정 규칙(허용 차 4, 검정 ≤ 24)은 바꾸지 않는다.
+    /// 기본 합성기(구조 기술 `videoComposition`)의 같은 결함은 앱 색 충실도 자체 검사 Part E의 builtin 행에 기록한다.
     static func composed(_ plan: PlannedComposition, frame k: Int) async throws -> Luma {
         let reader = try AVAssetReader(asset: plan.composition)
         var settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: SubtitleExporter.pixelFormat]
         settings[AVVideoColorPropertiesKey] = SubtitleExporter.color709
         let output = AVAssetReaderVideoCompositionOutput(videoTracks: try await plan.composition.loadTracks(withMediaType: .video), videoSettings: settings)
-        output.videoComposition = plan.videoComposition
+        output.videoComposition = plan.renderingVideoComposition
         output.alwaysCopiesSampleData = false
         reader.add(output)
         guard reader.startReading() else { throw reader.error ?? Failure("reader start") }
