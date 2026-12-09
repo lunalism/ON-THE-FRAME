@@ -363,6 +363,11 @@ public enum CompositionPlanner {
         if hasVideo, renderBlocker == nil, settings.renderSize != CGSize(width: SourceColorNormalizer.outputWidth, height: SourceColorNormalizer.outputHeight) {
             renderBlocker = "render size \(settings.renderSize) (the normalizer renders 1920×1080 only)"
         }
+        #if DEBUG
+        // Task 253 probe (DEBUG/test-only): only the render-size blocker, and only for the size the probe set, is lifted.
+        if let t = SourceColorNormalizer.testOutputSize, settings.renderSize == CGSize(width: t.width, height: t.height),
+           renderBlocker == "render size \(settings.renderSize) (the normalizer renders 1920×1080 only)" { renderBlocker = nil }
+        #endif
         if hasVideo {
             if let blocker = renderBlocker {
                 let f = vc.mutableCopy() as! AVMutableVideoComposition

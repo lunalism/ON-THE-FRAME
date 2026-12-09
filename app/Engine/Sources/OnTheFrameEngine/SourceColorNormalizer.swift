@@ -90,6 +90,12 @@ struct NormalizationDiagnostics: Equatable, Sendable {
 
 final class SourceColorNormalizer {
     static let outputWidth = 1920, outputHeight = 1080
+    #if DEBUG
+    /// Task 253 (owner approval 2026-12-09: bounded non-FHD / 4K technical probes, test-only paths): DEBUG/test-only output size for
+    /// one probe. Set only by Engine tests around a single plan + reader; the app never sets it and Release has none. When set, `render`
+    /// uses it instead of 1920×1080 and `CompositionPlanner.plan` keeps the product route for exactly that render size (no other gate changes).
+    nonisolated(unsafe) static var testOutputSize: (width: Int, height: Int)?
+    #endif
     static let transferConvention = "EXPERIMENTAL: Apple video convention (Composite NTSC / HDTV profiles, gamma ≈ 1.961); not the formal BT.709 OETF"
     private let context: CIContext
     private let workingSpace: CGColorSpace
@@ -129,7 +135,11 @@ final class SourceColorNormalizer {
 
     /// Renders layers (bottom first) over black, then the optional overlay, into `destination` (or a new 1920×1080 420v IOSurface buffer).
     func render(layers: [NormalizerLayer], overlay: PremultipliedSRGBOverlay? = nil, into destination: CVPixelBuffer? = nil) throws -> (CVPixelBuffer, NormalizationDiagnostics) {
+        #if DEBUG
+        let w = Self.testOutputSize?.width ?? Self.outputWidth, h = Self.testOutputSize?.height ?? Self.outputHeight, full = CGRect(x: 0, y: 0, width: w, height: h)
+        #else
         let w = Self.outputWidth, h = Self.outputHeight, full = CGRect(x: 0, y: 0, width: w, height: h)
+        #endif
         var image = CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: full)
         var names: [String] = []
         for layer in layers {
