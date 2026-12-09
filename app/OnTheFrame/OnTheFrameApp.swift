@@ -175,8 +175,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            let run = UUID(uuidString: token), environment["OTF_RESULT_FD"] != nil {
             Task { await StillFrameParitySelfTest.run(folder: URL(fileURLWithPath: fixture, isDirectory: true), launcherRun: run) }
         }
+        // Task 255 (DEBUG only): a self-test result folder given as a launch argument, for a direct executable launch under the G4 watchdog
+        // (LaunchServices then delivers no document). The folder is validated, then dispatched through the same open path exactly once.
+        // Validated in applicationWillFinishLaunching (before any launch-time open event).
+        if let reason = Self.pendingResultFolderRejection {
+            Self.rejectResultFolder(reason)
+        } else if let url = Self.resultFolderArgument {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !Self.resultFolderRefused else { return }
+                Self.dispatchingResultFolder = true
+                self.application(NSApp, open: [url])
+                Self.dispatchingResultFolder = false
+            }
+        }
         #endif
     }
+    #if DEBUG
+    struct ResultFolderRejection: Error { let reason: String }
+    static var resultFolderArgument: URL?
+    static var dispatchingResultFolder = false
+    static var pendingResultFolderRejection: ResultFolderRejection?
+    static var resultFolderRefused = false
+    static let resultFolderRoot = "/Volumes/Data/ON-THE-FRAME-Builds/Results/"
+    /// Accepts only an absolute, already existing directory strictly inside the managed Results root, without symlinks or `..`,
+    /// owned by this user. Anything else is refused and nothing is written.
+    static func validatedResultFolder(_ args: [String], at i: Int) -> Result<URL, ResultFolderRejection> {
+        guard i + 1 < args.count else { return .failure(.init(reason: "missing path")) }
+        var path = args[i + 1]
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        guard path.hasPrefix("/"), !path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }), !path.contains("//") else {
+            return .failure(.init(reason: "not a normalized absolute path"))
+        }
+        guard path.hasPrefix(resultFolderRoot), path.count > resultFolderRoot.count else { return .failure(.init(reason: "outside \(resultFolderRoot)")) }
+        guard let real = realpath(path, nil) else { return .failure(.init(reason: "does not exist")) }
+        let resolved = String(cString: real); free(real)
+        guard resolved == path else { return .failure(.init(reason: "symbolic link in path (resolves to \(resolved))")) }
+        var st = stat()
+        guard lstat(path, &st) == 0, (Int(st.st_mode) & Int(S_IFMT)) == Int(S_IFDIR) else { return .failure(.init(reason: "not a directory")) }
+        guard st.st_uid == getuid() else { return .failure(.init(reason: "not owned by this user")) }
+        return .success(URL(fileURLWithPath: path, isDirectory: true))
+    }
+    static func rejectResultFolder(_ r: ResultFolderRejection) {
+        resultFolderRefused = true
+        Logger(subsystem: "dev.ontheframe.app", category: "self-test").error("OTFResultFolder rejected: \(r.reason, privacy: .public)")
+        FileHandle.standardError.write(Data("OTFResultFolder rejected: \(r.reason)\n".utf8))
+        NSApp.terminate(nil)
+    }
+    #endif
     #if DEBUG
     static func traceWindowLifecycle(_ event: String) {
         guard ProcessInfo.processInfo.arguments.contains("-OTFWindowLifecycleTrace") else { return }
@@ -186,6 +231,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         Self.traceWindowLifecycle("willFinishLaunching")
         let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-OTFResultFolder") {   // task 255 (DEBUG): validate before any launch-time open event
+            switch Self.validatedResultFolder(args, at: i) {
+            case .success(let url): Self.resultFolderArgument = url
+            case .failure(let reason): Self.pendingResultFolderRejection = reason
+            }
+        }
         // CP-04 수동 확인(2026-10-12): 명시적으로 줄 때만 재연결 확인을 늦춘다. 검사 도우미는 준비된 fixture가 의도대로 되는지 스스로 본다.
         if let k = args.firstIndex(of: "-OTFManualRelinkDelay"), k + 1 < args.count, let sec = Double(args[k + 1]), sec > 0 {
             ProjectStore.shared.relinkDelayForTest = UInt64(min(sec, 120) * 1e9)
@@ -228,6 +279,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
+        // Task 255: with -OTFResultFolder the argument is the only self-test folder. A folder delivered by LaunchServices as well is a conflict:
+        // it is refused (never dispatched a second time, never written to).
+        if Self.resultFolderRefused { return }
+        if let arg = Self.resultFolderArgument, !Self.dispatchingResultFolder, urls.contains(where: { $0.hasDirectoryPath }) {
+            Self.rejectResultFolder(.init(reason: "conflicting document folder \(urls.map(\.path)) besides \(arg.path)"))
+            return
+        }
+        if args.contains("-OTFT255Switch"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 255: project-switch Preview release (DEBUG)
+            Task { await T255SelfTest.runSwitch(folder: folder) }
+            return
+        }
         if args.contains("-OTFStillFrameParityTest"), let folder = urls.first(where: { $0.hasDirectoryPath }) {
             Task { await StillFrameParitySelfTest.run(folder: folder) }
             return
