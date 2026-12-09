@@ -420,6 +420,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await ColorFidelitySelfTest.run(folder: folder) }
             return
         }
+        if let i = args.firstIndex(of: "-OTFT254Close"), i + 1 < args.count, let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 254: editor close/discard Preview release (DEBUG)
+            let scenario = args[i + 1]
+            Task { await T254SelfTest.runClose(folder: folder, scenario: scenario) }
+            return
+        }
+        if args.contains("-OTFT254Keep"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 254: non-disposal paths keep the Preview (DEBUG)
+            Task { await T254SelfTest.runKeep(folder: folder) }
+            return
+        }
         if args.contains("-OTFT253A7C"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 253: A7 consecutive supersession (DEBUG; with -OTFProductionPreviewP1)
             Task { await T253SelfTest.runA7Consecutive(folder: folder) }
             return
@@ -601,7 +610,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let s = ProjectStore.shared
         s.commitInlineEditIfAny()   // 프리뷰 위 글 편집을 확정한 뒤 저장 확인을 판단한다(§44)
-        if s.canCloseWithoutPrompt, s.exportPhase == .idle { return .terminateNow }
+        if s.canCloseWithoutPrompt, s.exportPhase == .idle {
+            s.releasePreviewForDisposal()   // D-071: 확정된 종료
+            #if DEBUG
+            if let hold = s.terminationRequestedHookForTest { s.terminationRequestedHookForTest = nil; hold(); return .terminateCancel }
+            #endif
+            return .terminateNow
+        }
         s.requestDiscard(.quit, proceed: { DispatchQueue.main.async { NSApp.terminate(nil) } }, cancel: {})
         return .terminateCancel
     }

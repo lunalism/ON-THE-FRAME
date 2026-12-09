@@ -3628,6 +3628,7 @@ final class ProjectStore {
     /// 진행 중인 가져오기도 취소하고(늦은 결과는 버림) 검사가 멈춘 뒤 proceed.
     private func finishDiscard(_ proceed: @escaping @MainActor () -> Void) {
         abandonBackgroundWork()
+        releasePreviewForDisposal()   // D-071: 버리기·닫기가 확정됐다(내보내기 취소·정리는 위에서 따로 진행)
         guard exportPhase != .idle || importTask != nil else { proceed(); return }
         Task { @MainActor in
             while self.exportPhase != .idle || self.importTask != nil { try? await Task.sleep(nanoseconds: 20_000_000) }
@@ -3641,6 +3642,35 @@ final class ProjectStore {
         cancelImport()
         cancelExport()
     }
+    /// D-071(task 254): 사용자가 편집기·프로젝트 버리기나 닫기를 확정한 뒤에만 부른다. 재생을 멈추고, 세대를 올려 진행 중인 계획·P1 선택·
+    /// 이미지 재구성·탐색 결과가 항목을 다시 설치하지 못하게 하고(설치 전 `g == generation` 검사), 대기 중인 탐색을 취소한 뒤 Preview 항목을 뗀다.
+    /// 항목과 그 composition·제품 합성기는 이 참조가 풀리면서 해제된다. 따로 소유하는 내보내기는 건드리지 않는다(취소·정리는 abandonBackgroundWork).
+    /// 여러 번 불러도 같은 결과다(멈춘 재생, 비어 있는 항목). 확인 취소·최소화·초점 변경에서는 부르지 않는다.
+    func releasePreviewForDisposal() {
+        pauseForEdit()
+        #if DEBUG
+        generationReasonForTrace = "editorDisposal"
+        #endif
+        generation += 1; seekToken &+= 1
+        imagePreviewTask?.cancel()
+        invalidateImagePlaybackReconstruction()
+        appliedVideoSnap = nil; currentPlan = nil
+        player.currentItem?.cancelPendingSeeks()
+        #if DEBUG
+        if player.currentItem != nil { diagnosticsDetachCurrentItem("nil:editorDisposal") }
+        previewDisposalsForTest += 1
+        #endif
+        player.replaceCurrentItem(with: nil)
+        previewHost?.setSubtitles([], durationFrames: 0, fps: Double(settings.fps), item: nil)
+        previewHost?.spectrumOverlay.invalidate(forgetFrame: true)
+    }
+    #if DEBUG
+    /// 자체 검사 전용: releasePreviewForDisposal이 불린 횟수
+    @ObservationIgnored private(set) var previewDisposalsForTest = 0
+    /// 자체 검사 전용(task 254): 확정된 종료 요청을 한 번 붙잡는다. 설정돼 있으면 applicationShouldTerminate가 Preview 정리 뒤 이것을 부르고
+    /// 이번 종료를 취소한다(검사가 해제를 관측한 뒤 직접 다시 끝낸다). 일반 실행에서는 nil.
+    @ObservationIgnored var terminationRequestedHookForTest: (() -> Void)?
+    #endif
     /// 창 닫기(닫기 단추, ⌘W, 모두 닫기 — 모두 windowShouldClose를 거친다)
     /// 편집기 창을 화면 앞으로(파일을 열며 실행했거나 Dock 아이콘을 눌렀는데 보이는 창이 없을 때).
     /// 파일을 열며 실행하면 창 복원 상태에 따라 편집기 창이 화면에 나오지 않는 경우를 자체 검사에서 보았다.
@@ -3694,7 +3724,7 @@ final class ProjectStore {
         commitInlineEditIfAny()   // 프리뷰 위 글 편집을 먼저 확정(§44)
         if canCloseWithoutPrompt, exportPhase == .idle {
             let ok = original?.windowShouldClose?(w) ?? true
-            if ok { editorClosedByUser = true; abandonBackgroundWork() }   // 닫힌 창에 가져오기 결과를 넣지 않는다
+            if ok { editorClosedByUser = true; abandonBackgroundWork(); releasePreviewForDisposal() }   // 닫힌 창에 가져오기 결과를 넣지 않는다. D-071: Preview 정리
             return ok
         }
         requestDiscard(.window, proceed: { [weak w] in w?.performClose(nil) }, cancel: {})
