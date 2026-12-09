@@ -4034,6 +4034,124 @@ task 218 전에 꼭 필요하지는 않다. 다만 P3 전에는 필요하고, ta
 - D-020 불변, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED
 - 알려진 화소·색 실패 4개, A7, A14, 수명 주기 감사 의무, 과거 회귀 판정을 보존한다.
 
+### 0.87 Task 256 — 저장공간 정리 실행·P2 판정 행렬·EditFix 재실행·P3 선행 조건 판단 (2026-12-09)
+
+소유자 승인(2026-12-09).
+- **Task 255 checkpoint:** `6b17be8`(DEBUG·시험)·`8df556b`(문서)로 게시했다. 결정 D-073–D-076을 기록했다.
+- **C1 gate 실패 대조:** 스냅숏 364항목 중 363항목이 일치한다. 다른 하나인 `Task255Tests.swift`는 SwiftPM Engine 시험 대상 파일이며, Xcode 프로젝트와 C1 build.log에 참조가 0이다. 원래 gate 실패 기록은 그대로 둔다.
+- 이 절은 **미커밋**이며 소유자 검토 전이다. 관문은 모두 바뀌지 않았다.
+
+**저장공간 정리(D-075, 실행됨).**
+- 삭제 직전 다시 검증했다. TSV SHA-256 일치, 91개, 빌드 폴더 31개, 중복·겹침·링크·경계 이탈 0, manifest 1,871개 참조 0, 보호 항목·열린 파일·활성 빌드·앱 0.
+- 정확한 91개 경로만 지웠다. 삭제 91, 건너뜀 0, 실패 0.
+- 관리 저장공간은 34,189,712 KiB에서 23,725,272 KiB로 줄었다(32.61 → 22.62 GiB, 회수 9.97 GiB). 장부 합계는 10,464,496 KiB다.
+- 보존 확인: T252·T253·T254·T255 증거 manifest 201/201·203/203·295/295·373/373, 보호 fixture 16/16. 검증된 앱 번들 4개(T251-C3, T252-F, T254-C1, T255-C1)는 codesign을 통과했다. 예상하지 못한 누락·변경은 0이다.
+- 장부는 결과 폴더의 `Maint-T256-01/retirement-ledger-T256.tsv`다(D-059 열 형식, 항목마다 목록 해시).
+
+**EditFix 재실행(유효한 세션).** 실행 전 콘솔 잠김 false를 확인했다. T255-C1에서 **30/30**, `key true active true`. task 255의 INCONCLUSIVE 두 건은 보존한다.
+
+**P2 판정 행렬(원래 계약: §15 P2 "편집·Undo·프로젝트 교체·item 분리 뒤 늦은 완료가 화면·상태에 반영되지 않음, L-3·L-4 측정").**
+
+| 의무 | 판정 | 근거 |
+|---|---|---|
+| A7 합성기 내부 취소 분기 | AUTOMATICALLY_VERIFIED(범위 안) | task 252 |
+| A7 단일·연속 대체 | AUTOMATICALLY_VERIFIED(범위 안) | task 252 19/20(단일), task 253·254·255 19/19(연속) |
+| D-071 편집기 폐기 | AUTOMATICALLY_VERIFIED(범위 안) | task 254 94/94, task 255 회귀 |
+| 프로젝트 전환 자원 해제 | AUTOMATICALLY_VERIFIED(범위 안) | task 255 33/33(K4 FAIL은 하네스 원인으로 보존) |
+| A14 writer 반복 프레임 | AUTOMATICALLY_VERIFIED(fixture 범위) | task 255. 나머지 A14는 승인된 종료 |
+| L-3 취소 정지 | VERIFIED_WITHIN_SCOPE | task 171 |
+| L-4(CIContext 비용) | MEASURED_RECORD(수락 아님) | 관문 상태 그대로 |
+| A9·A10 분리 뒤 해제 | 소유자 승인 이월(수명 주기·메모리 감사) | §0.x A표 |
+| A-010 | 미해결 과거 관찰 + 이전 경로 한계. 제품 Preview는 제품 composition을 쓰고, 구조 composition은 DEBUG·이전 도구만 읽는다. 재현 16회 0 | 활성 제품 결함은 확인되지 않았다. 닫지 않는다 |
+| F1 | 미해결 과거 관찰. 제품 6회·구조 3회에서 프레임 1 요청 누락 0, scan-out은 보지 않았다 | 활성 제품 결함은 확인되지 않았다. 닫지 않는다 |
+| EditFix(P3 묶음 전제) | AUTOMATICALLY_VERIFIED | 위 30/30 |
+
+**P2 한정 기술 수락(D-077, 같은 날 소유자 승인으로 아래 판단을 대체).** 위 표의 검증 항목을 범위 안에서 수락한다. A-010·F1은 열림으로 남지만 P3 진입을 따로 막지 않는다(고쳐졌다는 뜻 아님). L-4 MEASURED_RECORD, A9·A10·A14 이월 유지.
+
+**P3 선행 조건 판단: BLOCKED_BY_OWNER_DECISION.**(당시 판단, D-077 이전 기록으로 보존)
+- §15에서 P3의 선행 조건은 "P2"이고, P2 관문은 소유자가 명시적으로 수락하기 전까지 INCOMPLETE다.
+- P2 기준의 증거는 위 표처럼 대부분 범위 안에서 확인됐다. 그러나 A-010·F1을 열린 채로 둘지에 대한 소유자 처분과 P2 수락 결정이 없다. 새 면제를 만들지 않았다.
+- 그래서 **P3 OFF/ON 회귀는 NOT_RUN**이다. 그 결과가 전제인 **DEBUG Spectrum Export 후보 통합, Spectrum parity·오디오 계보, Spectrum 부하의 D-067 측정도 NOT_RUN**이다. 빌드는 하지 않았다(예산 미사용).
+- 준비만 했다: `P3Spectrum-T256-ER/P3-execution-kit-T256.txt`.
+  - OFF는 기본 DEBUG 실행(P1 플래그 꺼짐, 기존 `plan.videoComposition`), ON은 `-OTFProductionPreviewP1`이다.
+  - 기존 자체 검사 진입점과 범위 대응표, 세션 조건(잠기지 않은 콘솔, key·active true)을 적었다.
+
+**Spectrum Export 경로 점검(읽기 전용).**
+- DEBUG 전용 `ExportService.exportSpectrumTimeline`은 `CompositionPlanner.plan`(task 251 이후 기본 영상은 제품 합성기)으로 계획을 만들어 `exportPrepared`로 넘긴다.
+- Spectrum은 `SpectrumTimelineFrames`(`ExportFrameOverlay`)가 writer 경로에서 프레임마다 합성한다. 자막 overlay와 같은 방식이다.
+- 일반 Export는 Spectrum 계획을 계속 거부하고, 앱 사전 차단 `spectrumExportBlockReason`이 유지된다.
+- 다음 통합은 이 기존 경로를 쓰며, 새 렌더링 구조가 필요하지 않다(추정, 실행 전 확인 필요).
+
+**Task 256 계속(D-077, 같은 날 소유자 승인) — P3 OFF/ON 회귀와 DEBUG Spectrum Export 후보 검증.** 미커밋, 소유자 검토 전. 관문은 D-077 범위 밖에서 바뀌지 않는다.
+
+*P3 OFF/ON 회귀(후보 T255-C1, 실행 파일 `ff45d480…`, 앱 입력 = HEAD `8df556b` 소스).*
+- OFF는 기본 DEBUG 실행, ON은 같은 인수에 `-OTFProductionPreviewP1`을 더한 것이다. 두 쪽 모두 `-OTFPreviewDiagnostics`(기록만)를 붙여 os_log `p1`의 `installed … path=`로 **실제로 설치된 경로**를 확인했다. OFF는 모든 설치가 `legacyFlagDisabled`, ON은 영상이 있는 자격 항목에서 `sharedFrameP1`, 비FHD·비자격 항목에서 `legacyIneligible`, 영상 없는 항목에서 `legacyFlagDisabled`다.
+- 23개 suite × OFF/ON, 세션마다 원본 fixture 해시 전후 비교, 충돌 보고 0, 남은 앱 프로세스 0.
+
+| suite | OFF | ON | 비고 |
+|---|---|---|---|
+| project(열기·재열기) | 36/36 | 36/36 | |
+| openimport(가져오기·이전 형식 열기) | 19/19 | 19/19 | 3분 1080p 입력은 생성 실험 영상(E3-1)의 앞 180초를 잘라 새로 만듦 |
+| lane / multilane | 18/18 · 25/25 | 18/18 · 25/25 | |
+| editfix(트림·분할·이동·삭제, 키보드) | 30/30 | 30/30 | 잠기지 않은 콘솔 |
+| tool / copypaste | 32/32 · 13/13 | 32/32 · 13/13 | tool 1차는 경로 증거가 없어 증거용으로 다시 실행(둘 다 32/32) |
+| preview / seamless / endframe | 5/5 · 1/1 · 1/1 | 5/5 · 1/1 · 1/1 | |
+| transform / clipaudio / subtitle window | 11/11 · 16/16 · 56/56 | 11/11 · 16/16 · 56/56 | |
+| Spectrum overlay / lifecycle | 65/65 · 25/25 | 65/65 · 25/25 | |
+| Spectrum playback | 1차 196/204, 2차 203/203 | 1차 196/204, 2차 203/203 | 1차는 PREPARATION_FAILURE(suite 스크립트가 만드는 6초 WAV 대신 2초 생성 fixture를 넣음). 1차 기록 보존 |
+| Spectrum parity(Preview 층 대 디코딩한 Export) | 55/55 | 55/55 | 2026-11-24의 두 실패 검사도 이번에는 통과 |
+| export contract / color fidelity | 69/69 · 203/203 | 62/69 · 202/203 | ON 실패는 suite 자체의 OFF 전제(`setup.p1Off`)와 항목 합성기 클래스 일치 검사뿐이다. ON 항목은 설계상 `SharedFramePreviewCompositor`, Export는 `ProductFrameCompositor`다. **ON_NOT_APPLICABLE**로 분류하며 PASS로 바꾸지 않는다. 나머지 검사는 ON에서도 통과 |
+| lifecycle / close / switch | 11/11 · 15/15 · 15/15 | 11/11 · 15/15 · 18/18 | switch 세션 시한 초과는 task 255에서 알려진 하네스 결함(앱이 끝나지 않음). 검사는 끝까지 기록됨 |
+
+- **판단:** 필수 P3 회귀에서 제품 결함은 나오지 않았다. 위 분류 안에서 통과로 보고 Spectrum 단계로 넘어갔다. P3 관문의 정식 수락은 별도다.
+
+*DEBUG Spectrum Export 후보 — 실제 경로.* 제품 코드는 바꾸지 않았다. 기존 경로를 실행으로 확인했다.
+- `exportSpectrumTimeline` → `CompositionPlanner.plan`(`colorRoute` = `productNormalizer`) → `exportPrepared` → Spectrum이 있으면 항상 writer(`SubtitleExporter.encode`, 리더 = 계획의 `renderingVideoComposition` = `ProductFrameCompositor`) → `SpectrumTimelineFrames` overlay와 자막 발자국을 4:2:0에 합성.
+- 시험 훅 `renderNanos`로 Export 중 제품 합성기가 모든 프레임(120/120 이상)을 실제로 그렸음을 확인했다.
+- 합성기 출력 첨부(같은 rendering composition의 리더로 읽음): `CGColorSpace(kCGColorSpaceCoreMedia709)`, 709/709/709. Export 컨테이너 태그 1/1/1, video range.
+- 공개 Export는 계속 Spectrum을 거부한다(`testPublicExportStillRejectsSpectrum` 통과).
+
+*Engine 시험(`Task256Tests.swift`, 새 파일).* 아래 독립 사실을 단언하고, 시간·메모리·첨부·바탕 영역 차이는 RECORD로 남긴다.
+
+| 시험 | 결과 | 내용 |
+|---|---|---|
+| S1 경로·색 계약 | 1차 FAIL(하네스), 2차 PASS | 자막 없음·있음 두 writer Export. 1차는 구간 밖 프레임 0·9의 화면 전체 노랑 판정 화소 1개가 바탕 영상(otf-TA) 자체에서 나와 실패했다. 판정을 공급기 그림 자리(±8 px, E4a 기하 허용치)로 고쳤다. 전체 수는 RECORD |
+| S2 오디오 계보 | 1차 FAIL(하네스), 2차 PASS | 440 Hz와 1500 Hz 두 원본. 밴드 최대 위치 42 대 60, Spectrum = 해당 원본의 직접 분석, 디코딩한 가장 높은 막대 열 1204·1636 = 공급기 그림. 1차는 B를 분석 범위(20–2000 Hz) 밖인 3000 Hz로 만들어 B가 유효한 0이었다 |
+| S3 트림·원본 오프셋·분할·이동 | PASS | 소리 시작을 편집 산술로 예측(트림 뒤 20–50, 이동 뒤 27–57, 분석 창 여유 3프레임). 분할 전후 모든 프레임 밴드가 같다. 세 Export의 모든 프레임 기하 = 공급기 그림 |
+| S4 Digital·Analog, Mirror·Both | 1차 FAIL(하네스), 2차 PASS | Digital+Both는 계약상 거부됨을 확인(task 246). Digital Mirror, Analog Mirror, Analog Both의 기하 = 공급기 그림 |
+| S5 영상 레이어 2개 + Spectrum + 자막 | PASS | 709 태그, 프레임 수, 스펙트럼 노랑, 자막이 스펙트럼 위. Spectrum 없는 같은 타임라인 Export와의 바탕 차이는 RECORD |
+| S6 D-067과 취소·회복 | PASS | 아래 표 |
+| 기존 Spectrum oracle | 42/42 PASS | SpectrumMP4Export 7, SpectrumMP4Safety 6, TimelineSource 6, TimelineFrames 6, TimelineSafety 9, Alternating 5, ExportEligibility 3 |
+
+*D-067 — Spectrum 부하(1080p, 120프레임, 3회, Engine DEBUG 시험 빌드).*
+
+| 작업 | 합성기 render 평균 / p95 / 최대 (ms) | Spectrum Export(s) | Spectrum 없는 Export(s) | 정지 seek p95(ms) | 정지 overlay 준비 p95(ms) |
+|---|---|---|---|---|---|
+| 영상 1 + Spectrum | 1.18 / 1.57 / 5.28 | 26.0 | 0.51 | 10.3 | 29.4 |
+| 레이어 3 + Spectrum | 1.68 / 2.20 / 8.79 | 26.2 | 0.54 | 24.7 | 30.1 |
+| 레이어 3 + Spectrum + 자막 | 1.60 / 2.29 / 4.53 | 26.1 | 0.51 | 24.7 | 30.2 |
+
+- render 평균 ≤ 4·p95 ≤ 8, seek p95 ≤ 50(기본 영상만)을 이 작업에서 만족한다. 취소·Export 여섯 번 반복: 여섯 번 모두 실제 취소, 이어진 Export 성공, 남은 메모리 증가 −8.7 MiB(≤ 50).
+- **Export 비율 ≤ 1.10은 NOT_VERIFIED:** 같은 Spectrum 작업을 native 합성기로 내보내는 경로가 없다. Spectrum 없는 Export 대비 약 50배는 다른 작업의 비교라 RECORD일 뿐이다.
+- 단계 분해(영상 1 + Spectrum, 프레임 평균): 분석 2.7 ms, 그리기 3.0 ms, 화소 세기 32 ms, **발자국 만들기 171 ms**, 섞기 6.8 ms, 원본 프레임 0.06 ms. 시간의 대부분은 Spectrum overlay 발자국이다. 최적화하지 않은 DEBUG 시험 빌드의 값이며 Release 성능은 재지 않았다. 4초 분량에 26초라 긴 프로젝트의 공개 Export에는 이 단계가 성능 차단 요인이다(E4-d 재검토 자료).
+- 실제 화면 scan-out·늦은 프레임은 보지 않았다.
+
+*P3 ON 검사별 적용성 검토(task 256 마무리, 저장된 증거만 다시 분석, 새 실행 없음).*
+
+| suite·검사 | 원래 요구 | 기대 설정 | 실제 경로 | 적용하지 않는 이유 | 대체 증거 | 남은 공백 |
+|---|---|---|---|---|---|---|
+| contract `setup.p1Off` | suite 전제: P1 꺼짐 | OFF | ON | suite가 OFF 전용으로 정의됨 | 같은 suite의 OFF 69/69 | 없음(전제 검사) |
+| contract `C1-gaps-end`·`C2-split-kept`·`C2-split-undo`·`C2-split-redo`·`C4-volume-fade`·`C5-subtitles` `.renderingComposition`(6개) | Preview 항목 합성기 클래스 = 설치 계획 = Export 계획, 경로·instruction 수 일치 | OFF | `sharedFrameP1`(항목 `SharedFramePreviewCompositor`) | D-051 설계상 ON 항목은 다른 합성기 클래스다. 상세 기록에서 경로(`productNormalizer`/`productNormalizer`)와 instruction 수(4/4/4, 2/2/2)는 일치한다 | 같은 사례의 ON `installedIsCurrentPlan`·`durationAndGeometry`·`subtitles`·`framesResolveIdentically`(구조 해석상 원본·시간·볼륨 일치) 통과. `C3-layers-transform`은 비자격(`legacyIneligible`)이라 ON에서도 이 검사를 통과 | 이 검사는 구조만 본다. 화소는 아래 color 대체 증거에 의존 |
+| color `setup.p1Off` | suite 전제: P1 꺼짐 | OFF | ON | 위와 같음 | OFF 203/203. ON에서 `sharedFrameP1`로 설치된 것은 SD709·T251-HD709 두 fixture(세대 2·3), 나머지는 `legacyIneligible`(제품 합성기) | 아래 |
+
+- **ON 경로 화소 대체 증거.** 두 P1 fixture의 Preview 탭(2-preview) 패치 27개 × 3채널은 OFF Preview, 원본 디코드와 모두 같다(최대 차이 0). T251-HD709는 Preview 대 인코딩 전 모든 표본 차이 0이다. Engine `testP1FramesEqualTheCanonicalNormalizerAndTheDEBUGBaseline`은 P1 프레임이 정규화기 직접 렌더와 바이트 단위로 같음을 이미 단언한다.
+- **남은 공백(제품 판단 대상).** SD709(640×480 → 1920×1080 확대)의 ON Preview 대 인코딩 전 비교에서 표본 129,600개 중 **1개가 dY 25** 다르다. 세 프레임(0·15·29)에서 같다. OFF는 0이다. Q4(평균 ≤ 0.01, 최대 ≤ 1)는 "같은 합성기·같은 버퍼"를 전제로 정의됐으므로 ON에 그대로 적용되지는 않는다. 그래도 ON Preview와 Export가 한 화소에서 다르다는 사실은 남는다. 위치는 저장된 증거로 알 수 없다. 확대 경계일 가능성은 **가설**이다(task 251의 확대 경계 교정 3건은 `ProductFrameCompositor` 쪽).
+- **처분:** 검사 8개는 각각 위 이유로 ON에 적용하지 않는다(PASS로 바꾸지 않음). 남은 공백이 있으므로 **P3의 정식 한정 수락은 선언하지 않는다**. 이 차이는 task 257의 Engine 진단으로 넘긴다. P3 회귀 자체의 제품 실패는 0이다.
+
+*빌드 이력.* Engine 세션 E1(계획 1)은 컴파일 실패(같은 Objective-C selector의 `argmax` 오버로드, HARNESS). C1(교정 1, E1 재사용)에서 S3·S5 통과, S1·S2·S4 하네스 실패. E2(계획 2, 시험 파일만 증분 컴파일)에서 S1·S2·S4 2차 통과. E3·E4·E5는 같은 빌드를 재사용했고 컴파일 단계 0. 모든 세션에서 G4 v3 중지 없음. 앱 빌드 0. 남은 예산: 교정 빌드 1.
+
+*한계.* Preview overlay 대 Export는 앱 parity suite의 Preview 층 그림 대 디코딩한 Export 비교이며, AVPlayerLayer의 실제 화면 표시는 보지 않았다. Q1–Q6 색 기준은 Spectrum 영역에 새로 적용하지 않았다(새 허용치를 만들지 않음). 공개 Spectrum Export는 BLOCKED, E4-d는 NO-GO 그대로다.
+
 ### 0.86 Task 255 — 프로젝트 전환 Preview 유지 원인·A14 writer 현재 소스 실행·Q7 정지 이미지·G4 직접 실행·P3/Spectrum 의존 분류 (2026-12-09)
 
 소유자 승인(2026-12-09). Task 254 checkpoint는 `5c737ab`(소스·시험)·`73585d3`(문서)로 게시했다. 이 절의 결과는 소유자가 검증 범위 안에서 수락했다(프로젝트 전환 유지 = 하네스 강한 참조, 전환 시험 33/33, A14 writer fixture 범위, K4·A14 과거 실패와 EditFix INCONCLUSIVE 보존). 마무리 때 D-073(Q7 기준), D-074(정지 이미지 색 정책: P3 범위 밖 색은 상대 색도 채널 잘림 후보, ICC와 일치하는 SDR `cICP`만 수용), D-075(동결 목록 정리 실행), D-076(`open` runner 유지, sandbox 변경 유예)이 승인됐다. Q7 구현·실행은 Spectrum 후보 통합 뒤로 미룬다. 관문 불변(D2 POLICY_APPROVED, P1 CONDITIONALLY_ACCEPTED_TECHNICAL, P2 INCOMPLETE, P3 NOT_STARTED, L4 MEASURED_RECORD, 성능 PENDING, CIContext NON_SHARED, Preview correction ACCEPTANCE_PENDING, blackout 원인 UNCONFIRMED, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED, 형식 12).
