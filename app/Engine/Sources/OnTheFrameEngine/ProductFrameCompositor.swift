@@ -46,12 +46,35 @@ final class ProductFrameCompositor: NSObject, AVVideoCompositing, @unchecked Sen
     private let queue = DispatchQueue(label: "dev.ontheframe.product-frame-compositor")
     private let lock = NSLock()
     private var renderContext: AVVideoCompositionRenderContext?   // guarded by `lock`
+    #if DEBUG
+    /// Task 252 A7 (owner approval 2026-12-09): DEBUG/test-only instrumentation. Set only by Engine tests before an item or reader is
+    /// created; the app never sets it and Release has none. `ledgerDiagnostics` enables the request ledger's existing diagnostics for new
+    /// compositor instances; the closures observe request identities and transitions and let a test interleave cancellation at the two
+    /// rare points (inside rendering, inside the terminal call) deterministically. Pixels and delivery logic are unchanged.
+    struct TestHooks {
+        var ledgerDiagnostics = false
+        var admitted: ((AVAsynchronousVideoCompositionRequest, UInt64) -> Void)?
+        var beforeRender: ((ProductFrameCompositor, AVAsynchronousVideoCompositionRequest) -> Void)?
+        var beforeDeliver: ((ProductFrameCompositor, AVAsynchronousVideoCompositionRequest) -> Void)?
+        var terminal: ((AVAsynchronousVideoCompositionRequest, String) -> Void)?
+        var renderNanos: ((UInt64) -> Void)?
+        var isActive: Bool { admitted != nil || beforeRender != nil || beforeDeliver != nil || terminal != nil }
+    }
+    nonisolated(unsafe) static var testHooks = TestHooks()
+    private let ledger = SharedFrameRequestLedger<AVAsynchronousVideoCompositionRequest>(
+        diagnosticsEnabled: ProductFrameCompositor.testHooks.ledgerDiagnostics || SharedFramePreviewDiagnostics.isEnabled)
+    func ledgerDiagnosticsSnapshot() -> (diag: SharedFrameLedgerDiagnostics, outstanding: Int) { ledger.diagnosticsSnapshot() }
+    #else
     private let ledger = SharedFrameRequestLedger<AVAsynchronousVideoCompositionRequest>()
+    #endif
     private var normalizer: SourceColorNormalizer?                 // used only on `queue`
 
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) { lock.lock(); renderContext = newRenderContext; lock.unlock() }
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
+        #if DEBUG
+        if Self.testHooks.isActive { startRequestInstrumented(request); return }
+        #endif
         let admitted = ledger.admit(request)
         queue.async { [self] in
             ledger.process(admitted.id, captured: admitted.generation, render: { self.compose($0) },
@@ -60,9 +83,31 @@ final class ProductFrameCompositor: NSObject, AVVideoCompositing, @unchecked Sen
     }
 
     func cancelAllPendingVideoCompositionRequests() {
+        #if DEBUG
+        if let t = Self.testHooks.terminal { ledger.cancelAll { t($0, "cancelledByCancelAll"); $0.finishCancelledRequest() }; return }
+        #endif
         ledger.cancelAll { $0.finishCancelledRequest() }
     }
 
+    #if DEBUG
+    /// Task 252 A7: the same admission / render / delivery path with observation points (test hooks only).
+    private func startRequestInstrumented(_ request: AVAsynchronousVideoCompositionRequest) {
+        let admitted = ledger.admit(request)
+        Self.testHooks.admitted?(request, admitted.id)
+        queue.async { [self] in
+            ledger.process(admitted.id, captured: admitted.generation, render: { r in
+                Self.testHooks.beforeRender?(self, r)
+                return self.compose(r)
+            }, deliver: { o, r in
+                Self.testHooks.beforeDeliver?(self, r)
+                if let t = Self.testHooks.terminal {
+                    switch o { case .composed: t(r, "composed"); case .cancelled: t(r, "cancelled"); case .failed: t(r, "failed") }
+                }
+                SharedFrameRequestLifecycle.deliver(o, to: r)
+            })
+        }
+    }
+    #endif
     private func fail(_ detail: String) -> Result<CVPixelBuffer, SharedFramePreviewError> {
         Self.counters.withLock { $0.failed += 1; if $0.firstFailure == nil { $0.firstFailure = detail } }
         return .failure(.render(detail))
@@ -115,6 +160,9 @@ final class ProductFrameCompositor: NSObject, AVVideoCompositing, @unchecked Sen
             CVBufferSetAttachment(out, kCVImageBufferCGColorSpaceKey, normalizer.destinationSpace, .shouldPropagate)
             let nanos = DispatchTime.now().uptimeNanoseconds &- start
             Self.counters.withLock { $0.rendered += 1; $0.renderNanos &+= nanos }
+            #if DEBUG
+            Self.testHooks.renderNanos?(nanos)
+            #endif
             return .success(out)
         } catch {
             return fail("\(error)")

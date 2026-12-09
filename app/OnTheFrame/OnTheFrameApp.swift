@@ -420,6 +420,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await ColorFidelitySelfTest.run(folder: folder) }
             return
         }
+        if args.contains("-OTFT252FinalA7Sel"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 252 final: A7 Preview-selection stale disposal (DEBUG; with -OTFProductionPreviewP1)
+            Task { await T252FinalSelfTest.runA7Selection(folder: folder) }
+            return
+        }
+        if args.contains("-OTFT252FinalM2PF"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 252 final: M2 display round trip + vsync-aligned output (DEBUG)
+            Task { await T252FinalSelfTest.runM2PF(folder: folder) }
+            return
+        }
         if args.contains("-OTFPresentationDiagnosticT251"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 251 S1 Preview presentation diagnostic (DEBUG, no product change)
             Task { await PresentationDiagnosticT251.run(folder: folder) }
             return

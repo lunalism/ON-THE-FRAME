@@ -342,6 +342,12 @@ final class ProjectStore {
     @ObservationIgnored var testRebuildDelay: [Int: UInt64] = [:]
     /// 자체 검사 전용(task 225 G4): 이 세대의 재구성을 계획 뒤 실패시킨다(기존 실패 처리 경로 확인)
     @ObservationIgnored var testRebuildFailure: Set<Int> = []
+    /// 자체 검사 전용(task 252 A7 선택 계층): P1 선택이 돌아온 뒤, 그 세대 확인 전에 기다린다(대체된 선택이 늦게 도착하는 경우를 일부러 만든다)
+    @ObservationIgnored var testSelectionDelay: [Int: UInt64] = [:]
+    /// 자체 검사 전용(task 252 A7): P1 선택이 돌아온 세대(지연 전에 부른다)
+    @ObservationIgnored var selectionReturnedHookForTest: ((Int) -> Void)?
+    /// 자체 검사 전용(task 252 A7): 버린 오래된 P1 선택의 세대와 그 선택의 video composition·계획 composition(해제 확인용: 약한 참조로만 보관할 것)
+    @ObservationIgnored var staleSelectionDroppedHookForTest: ((Int, [AnyObject]) -> Void)?
     /// 자체 검사 전용: 버린 오래된 재구성 수
     private(set) var staleRebuildsDropped = 0
     /// P1 제품 Preview 통합(D-051, task 158): DEBUG 실행 인수로만 켜진다. 기본은 꺼짐(기존 Preview). Release 앱에는 이 경로가 없다.
@@ -3019,12 +3025,15 @@ final class ProjectStore {
                 if Self.productionPreviewP1Enabled && plan.hasVideo {
                     let selection = await SharedFramePreview.select(plan: plan, enabled: true)
                     if diagRebuildStart != nil { diagSelectedAt = SharedFramePreviewDiagnostics.now() }
+                    self.selectionReturnedHookForTest?(g)   // task 252 A7(자체 검사 전용, 일반 실행에서는 nil)
+                    if let d = self.testSelectionDelay[g] { try? await Task.sleep(nanoseconds: d) }   // task 252 A7: 대체된 선택을 늦게 도착시킨다
                     guard g == self.generation else {   // 적응 중에 더 새 편집이 왔다: 오래된 항목·경로를 설치하지 않는다
                         Self.log.debug("stale P1 selection dropped")
                         if SharedFramePreviewDiagnostics.isEnabled {
                             SharedFramePreviewDiagnostics.log.info("stale P1 selection dropped generation=\(g, privacy: .public) current=\(self.generation, privacy: .public) path=\(String(describing: selection.path), privacy: .public)")
                         }
                         EditTrace.record("rebuild.discard", g: g, detail: "stage=p1Selection current=\(self.generation)")
+                        self.staleSelectionDroppedHookForTest?(g, [selection.videoComposition, plan.composition])   // task 252 A7
                         self.staleRebuildsDropped += 1
                         return
                     }
