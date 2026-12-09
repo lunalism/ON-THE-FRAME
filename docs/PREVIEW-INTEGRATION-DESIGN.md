@@ -4034,6 +4034,74 @@ task 218 전에 꼭 필요하지는 않다. 다만 P3 전에는 필요하고, ta
 - D-020 불변, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED
 - 알려진 화소·색 실패 4개, A7, A14, 수명 주기 감사 의무, 과거 회귀 판정을 보존한다.
 
+### 0.85 Task 254 — 편집기 닫기 Preview 정리(D-071)·R-51 Q1–Q6 적용·저장공간 정리 제안·G4 앱 세션 검토 (2026-12-09)
+
+소유자 승인(2026-12-09). Task 253 checkpoint는 `30acabe`(시험)·`cddb810`(문서)로 게시했다. 이 절의 결과는 소유자가 검증 범위 안에서 수락했다(유지 시나리오 16/17과 프로젝트 전환 RECORD 보존). 관문 불변.
+
+**원인(편집기 닫기·버리기).** 확정된 폐기 경로 세 곳이 가져오기·내보내기만 취소하고(`abandonBackgroundWork`) Preview 항목은 그대로 두었다. ① 변경이 없는 창 닫기(`windowShouldClose`), ② 확인 창에서 버리기를 고른 닫기·종료(`requestDiscard` → `finishDiscard`), ③ 변경이 없는 종료(`applicationShouldTerminate`의 즉시 종료). 그래서 재생이 계속되고, 항목·제품 합성기·composition은 프로세스가 끝날 때에야 풀렸다(task 253 RECORD).
+
+**교정(제품 코드, D-071).** `ProjectStore.releasePreviewForDisposal()`를 더하고 위 세 곳에서만 부른다. 이 함수는 재생을 멈춘다. 세대와 탐색 토큰을 올려, 진행 중인 계획·P1 선택·이미지 재구성이 설치 전 `g == generation` 검사에서 버려지게 한다. 이미지 Preview 작업을 취소하고, 대기 중인 탐색을 취소한 뒤 항목을 뗀다. 자막 층과 Spectrum overlay도 비운다. 여러 번 불러도 결과가 같다. 확인 취소, 최소화, 초점 변경, 프로젝트 전환에서는 부르지 않는다. 따로 소유하는 내보내기의 취소·정리 정책은 바꾸지 않았다. DEBUG 전용으로는 호출 횟수 계수기와, 확정된 종료 요청을 한 번 붙잡는 시험 hook을 더했다(`terminationRequestedHookForTest`).
+
+**검증(T254-B1·C1, 자동, 앱 세션 모두 `-OTFLayoutSuite` 격리).**
+
+| 세션 | 결과 | 확인한 것 |
+|---|---|---|
+| close-idle·playing·seeked | 14/14·15/15·15/15 | 저장한 프로젝트의 실제 창 닫기 경로. 종료 요청 1회, 재생 멈춤, 항목·계획 nil, 항목·합성기·videoComposition·composition 해제(종료 전 weak 참조로 관측), 설치 0, 프로젝트 파일 불변 |
+| close-selection(P1) | 18/18 | 붙잡힌 오래된 P1 선택(g12)이 폐기 뒤 도착해 p1Selection 폐기 분기로 버려짐, 재설치 0, 붙잡혔던 결과 해제 |
+| close-export | 18/18 | 내보내기 중 닫기 → 제품 확인 창(그동안 해제 0) → "저장 안 함" → 기존 정책대로 취소, 대상 파일 없음, 임시 폴더 제거, 항목 해제(706 ms) |
+| close-quit | 14/14 | 변경 없는 종료 경로에서 해제(38 ms) |
+| keep-1(B1) | 15/17 | K5 PREPARATION_FAILURE(runner에 REF=1 누락), K4 INCONCLUSIVE(상태 기록 없음) |
+| keep-2(C1, 교정 빌드는 시험 파일만) | 16/17 | 확인 취소(편집기·항목 유지, 해제 0), 최소화·복원 뒤 같은 항목으로 재생, 앱 숨김·보임, 제품 확인 창을 거친 새 프로젝트 전환, 다시 열기와 정확한 프레임 228#14·#15 재생, 재생 중 버리기 해제, 두 번째 호출 멱등. **K4.previousItemReleased FAIL(아래 RECORD)** |
+| 회귀(C1) | A7 연속 19/19, task 253 수명 주기 11/11, EditFix 30/30(key true, active true) | task 253 L6 노트가 이제 "item attached false playing false"다(노트 문구 끝의 괄호는 task 253 당시 설명이 남은 것) |
+
+- **RECORD — 프로젝트 전환 뒤 이전 항목 유지(기존 경로, 원인 미확인):** 제품 확인 창으로 새 프로젝트를 만들면 현재 항목은 nil이 되고 계획도 nil이 된다. 그런데 이전 항목·합성기·composition이 다시 열기·새 설치·버리기 뒤까지 살아 있었다(두 시도에서 같음). 편집 추적에는 `host.ready … item <이전 항목> result=drop`만 남았다. D-071 코드는 이 경로에 없다(소스 확인). 붙잡는 쪽을 찾는 것은 남은 수명 주기 의무다.
+- 제품 소스 변경: `ProjectStore.swift`(함수와 두 호출), `OnTheFrameApp.swift`(종료 경로의 호출과 DEBUG hook). 나머지는 DEBUG 시험(`T254SelfTest.swift`, 디스패치)이다.
+
+**R-51 Q1–Q6 적용(D-069, 저장된 task 253 E1 증거, 새 렌더 없음).** `judge254q.py`가 analyze253v2(reference251.json과 `layerTransform`으로 기대값을 독립 계산)의 패치 값을 읽고, 평면 원본으로 Q3 화면 평균과 Q4를 모든 바이트에서 다시 계산한다. Q6은 컨테이너 colr(`colr252.py`)과 독립 SPS VUI 파서(`vui254.py`, 원본 SD601의 6/1/6을 정확히 읽어 확인)로 판정한다.
+
+| 사례 | Q1 중립 | Q2 색(D-066) | Q3 패치 / 화면 평균 | Q4 평균·최대 | Q5 | Q6 |
+|---|---|---|---|---|---|---|
+| MX1 SMPTE-C + EBU(표기 없음) | 0.0 | 0.54 / 0.43 | ≤ 0.54 / S3 0.023, S4 0.023 | 0.0 · 1 | 판별 정확, 가장자리 1.0 | colr·VUI 1/1/1 video, CoreMedia709 |
+| MX2 표기 없는 HD + full range SD709 + 표기 없는 SD | 0.0 / 1.0 / 0.0 | 0.47 / 1.08 / 0.54 | ≤ 1.08 / 0.024, 0.024 | 0.0 · 1 | 바탕 레이어 셀은 위 레이어가 덮음(기록), 나머지 정확 | 같음 |
+| MX3 HD709 + SD601m | 0.0 | 0.47 / 0.45 | ≤ 0.47 / 0.018, 0.019 | 0.0 · 1 | 정확 | 같음 |
+| E1 1080×1920·1280×720·3840×2160·FHD(DEBUG 탐침) | 0.0 | 0.54 / 0.47 | Export 없음(NOT_RUN) | 0.0 · ≤ 1 | 정확 | 버퍼만(Export 없음) |
+
+- 통제된 이 fixture 범위에서는 Q1–Q6을 모두 만족한다. 정지 이미지, 실제 영상, 다른 프레임은 측정하지 않았다. R-51/D-052는 UNFULFILLED로 둔다. 자막에 덮인 패치와 크로마 경계는 판정에서 뺐다(정의대로). ColorPrimaries#2·USD576은 RECORD를 유지한다.
+
+**A14 writer 반복 프레임.** 이 계약을 이미 프레임 단위로 판정하는 기존 시험은 `SubtitleExportTests.testMixedFpsGapsAndEndThroughR`이다. 23.976 fps 반복 프레임·빈틈·끝 소리를 쓰고, writer 출력을 프레임 격자마다 원본 판별로 확인하며, 출력 샘플 수가 타임라인 프레임 수와 같은지, 샘플 길이가 모두 한 프레임인지 본다. task 251 E5·E6에서 통과했지만 그 실행들의 소스 manifest가 없어 현재 커밋 소스의 증거로 쓰지 않는다. 현재 소스로 다시 돌리려면 Engine 빌드가 하나 더 필요해 task 254 예산(계획 1·교정 1, 앱에 사용) 밖이다(NOT_RUN). reader 표본 수가 출력 프레임 수와 같다는 가정은 쓰지 않는다. reader 쪽 올바른 계약(제안)은 다음과 같다. 각 표본이 자기 PTS 프레임의 기대 원본과 일치하고, PTS가 격자 위에서 증가하며, 빠진 프레임마다 기대값이 직전 프레임과 같다(반복·빈틈 지속). task 253의 E3 시도 2에서 빠진 프레임은 6·12·18…(25 fps → 30 fps 반복 간격)과 88–92·96… 구간이었다. 이 모양이 원본 구성과 맞는다는 것은 가설이다. 두 HARNESS_FAILURE 기록은 그대로 둔다.
+
+**Q7 정지 이미지 검증 설계(제안, 기준값 미승인).**
+- **기준 출처:** 알려진 값으로 생성한 fixture만 쓴다(소유자 파일 아님). sRGB JPEG, Display P3 JPEG, 알파 PNG(가장자리 포함), 각각 판별 셀·중립·원색 패치를 넣고 생성 스크립트·해시를 증거에 고정한다. 기대값은 ICC 정의(sRGB·Display P3 원색, sRGB 전달 곡선)와 D-066 출력 해석으로 독립 계산하며, 제품 이미지 경로를 기준으로 쓰지 않는다. JPEG 손실은 생성 단계의 디코드 값(독립 디코더)을 기준으로 해 분리한다.
+- **색 해석:** 이미지 ICC → 작업 공간 → 출력 BT.709(D-066)를 선언하고, ICC 없는 이미지의 가정(sRGB)을 따로 기록한다. P3 → 709 범위 밖 색의 처리(잘림 여부)는 기록 대상이며 기준 결정이 필요하다.
+- **기하·알파:** 맞춤·변환 뒤 위치, 1화소 경계, 미리 곱한/곱하지 않은 알파 합성 결과를 아래 레이어 색과의 기대 혼합으로 비교한다.
+- **범위:** Preview(Metal 이미지 경로)와 두 Export 경로. 이미지 가져오기는 DEBUG + `OTF_IMAGE_IMPORT` 게이트 뒤에만 있으므로 실행에는 그 빌드 구성이 필요하다(IMG-1A REVISE 기록 유지).
+- **판정 후보(미승인):** 영상 Q1–Q6과 같은 형식으로 정하되, JPEG 기준·알파 경계·P3 범위 밖 색은 별도 항목으로 둔다.
+
+**P3 준비 — 의존 관계 기반 OFF/ON 행렬(제안, 실행하지 않음).** P3는 §15 정의대로 같은 회귀 묶음을 P1 플래그 꺼짐/켬으로 두 번 돌리는 것이다. 공개 Spectrum Export는 그대로 막혀 있다.
+
+| 묶음 | 플래그 꺼짐(OFF) | 켬(ON) | 의존하는 계약 | 지금 남은 차단 |
+|---|---|---|---|---|
+| 편집·타임라인(EditFix, CopyPaste, Lane, R-52/R-55) | 실행 기록 있음(C3 EditFix 30/30) | 필요 | D-055–D-058 편집 계약 | 없음(실행 승인만) |
+| 재생·seek·Undo/Redo(Preview, A7) | 부분 | A7 단일·연속 검증됨 | D-051, A7 | F1·A-010 열림, 내부 Undo/Redo Seek 지연 |
+| 닫기·수명 주기(T254) | — | 필요 | D-071 | 위 task 254 결과, 프로젝트 전환 뒤 이전 항목 유지 RECORD |
+| 색·기하(ColorFidelity, R-51 Q1–Q6) | 제품 합성기 경로 통과 | 같음(합성기 공통) | D-063–D-066, D-069 | 정지 이미지 Q7 미설계 실행, R-51 전역 수락 없음 |
+| 오디오·파형 | 기존 Engine 시험 | 같음 | A-014 | 실제 MP3 미검증 |
+| 자막 Export(writer) | 기존 시험 통과 기록(T251) | 같음 | A14 writer 격자 | 현재 소스 재실행 미실행(task 254 예산) |
+| Spectrum overlay(Preview) | 기존 자체 검사 | 필요 | Spectrum 계약 | 공개 Export 차단 유지 |
+| Spectrum Export 후보 통합 | 실행하지 않음 | 실행하지 않음 | E4-d, P4·P5 | E4-d NO-GO, P2 INCOMPLETE, P3 NOT_STARTED |
+
+**남은 차단 요소(정확한 목록).**
+- **P2 수락:** A-010·F1 열림(재현 0이지만 닫지 않음), A14 승인된 유예(writer 격자 재실행 미실행), 실제 화면 scan-out 미계측, L4 MEASURED_RECORD, 엄격한 hard 상한 없음.
+- **P3 회귀 실행:** P2 수락과 P1 기술 수락 검토, 회귀 묶음 실행 승인(OFF/ON 두 번).
+- **E4-d 재검토:** P3 결과, Spectrum Export 경로의 제품 합성기 parity(task 251 이후 미실행), 공개 Export 계약.
+- **Spectrum Export 후보 통합:** 위 셋과 D-070(해상도 확장보다 먼저).
+
+**G4 앱 세션 검토.** 직접 실행(커밋된 `g4watch3.py` 아래 실행 파일을 자식으로 실행, `runsuite254.zsh MODE=direct`)을 기존 B1 실행 파일과 EditFix로 시험했다. G4는 앱 프로세스를 소유 지도자(신원 기록)로 잡고 0.11 s 간격으로 감시했다(감시 CPU 5.6 %). 그러나 결과 폴더가 문서로 전달되지 않아 자체 검사가 시작되지 않았다. 120 s 상한에서 runner가 신원을 확인한 뒤 SIGTERM으로 끝냈다. 활성화·키보드 초점은 확인하지 못했다. 기존 활성화 계약(LaunchServices `open` + 문서 URL)을 보존하지 못하므로 통합하지 않았고, 앱 세션 runner는 `open` 방식 그대로다. 남은 방법(제안, 별도 승인): DEBUG 전용 실행 인수로 결과 폴더를 넘기고, 활성화·초점을 EditFix로 다시 확인한다. 엄격한 hard 상한 의무는 그대로다.
+
+**저장공간 정리 제안(D-059, 실행 승인 없음).** 관리 저장공간 실측 31.18 GiB(조사 기준 초과, 검토 기준 35 GiB 미만). 읽기 전용 목록(`retirement-candidates-T254.tsv`, 결과 폴더의 T254-ER)은 후보 91개, 9.98 GiB다. 앱 빌드 캐시·중간 산출물 75개(4.71 GiB: `Build/Intermediates.noindex`, `SDKExplicitPrecompiledModules`, `ModuleCache.noindex`, `SDKStatCaches.noindex`, `CompilationCache.noindex`)와 끝난 Engine 시험 세션의 `arm64-apple-macosx` 16개(5.27 GiB)이며, 31개 빌드 폴더에 걸쳐 있다. 어떤 manifest도 이 경로를 참조하지 않는다. 앱 번들(`Build/Products`)·로그·증거·fixture·소유자 Export는 후보가 아니다. T248 tier A와 같은 범주다. 삭제·이동은 정확한 목록 승인 뒤에만 한다.
+
+**사고 기록(덧붙임만).** task 253 앱 세션 a7c-1·life-1이 `-OTFLayoutSuite` 없이 실행되어 Debug 앱의 표준 설정 저장소를 썼을 수 있다(레이아웃 키). 확인하지 않았고 지우지 않았다. 판정에는 영향이 없다. task 254 세션은 모두 격리 저장소를 쓴다.
+
 ### 0.84 Task 253 — Export 통합 준비: A7 연속 대체·A-010·F1·수명 주기·FHD 밖 해상도·혼합 레이어 충실도 (2026-12-09)
 
 소유자 승인(2026-12-09): 안전·검증 의무 정리, FHD 밖 해상도 조사, 독립 원본 충실도 기준 제안. 제품 소스(Release 경로)는 바꾸지 않았다. 추가한 코드는 모두 DEBUG/시험 전용이며, 바뀐 세 소스에서 `#if DEBUG`를 빼면 HEAD와 같다(비교 스크립트로 확인). 관문 불변.
