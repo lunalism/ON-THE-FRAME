@@ -4034,6 +4034,59 @@ task 218 전에 꼭 필요하지는 않다. 다만 P3 전에는 필요하고, ta
 - D-020 불변, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED
 - 알려진 화소·색 실패 4개, A7, A14, 수명 주기 감사 의무, 과거 회귀 판정을 보존한다.
 
+### 0.89 Task 258 — Export 정지 진단·P1 경계 정렬·P3 한정 수락·최적화 DEBUG 앱 실측 (2026-12-10)
+
+*범위.* Task 257 checkpoint(`727cacc`, 게시, D-079·D-080) 뒤 미커밋 작업. 빌드: 계획 2(Engine 시험 R1B, 최적화 앱 T258-B1), 교정 2(R2C, G1). 모두 G4 v3·0.5초 감시 아래 실행했고 중지는 없었다. 예산을 모두 썼다.
+
+*Export 정지 — 과거 사건·합성 재현·교정 범위·한계를 구분한다.*
+- 과거 사건(Task 257 H8): **INCONCLUSIVE 유지.** 직접 증거가 없다.
+- 합성 재현(DEBUG 훅 `withhold`): 합성기 요청 하나에 응답하지 않으면 `copyNextSampleBuffer`가 영상 큐에서 막힌다. 프레임 20개를 읽은 뒤 4초 넘게 막혔고, 그동안 렌더 스레드는 없었다(R0). HEAD에서는 30초·3600초 시한과 취소가 이 상태를 끝내지 못한다. 시한 복구(`wakeAfterFailure`)가 막힌 같은 직렬 큐 뒤에 들어가기 때문이다. 자막이 있는 일반 Export에는 시한 자체가 없다.
+- 교정 r1/r2: 다른 스레드에서 `AVAssetReader.cancelReading`을 불렀다. 시험 결과는 다음과 같다.
+  - 정상·지연 1.5초는 완료했다.
+  - 응답 없음은 4.2초 만에 시한 실패로 끝났고, 대상 보호·임시 제거를 확인했다.
+  - reader 실패, 작업 시한 3.0초, 막힌 읽기 중 취소 2.5초가 모두 끝났다.
+  - 늦은 렌더는 종료 상태를 되살리지 않았다(R7).
+  - 반복 8회는 요청 장부의 받음 = 종료 299/299였다.
+  - 회복 뒤 Export의 소리 시작점은 정상 실행과 같았다.
+- **그러나 R2C에서 그 동시 호출이 `copyNextSampleBuffer` 안의 AVFoundation 내부에서 시험 프로세스를 무너뜨렸다**(SIGTRAP, 일반 자막 Export 취소, R1B에서는 같은 장면을 통과). 교정이 만든 PRODUCT_FAILURE다. HEAD는 이 두 호출을 겹치지 않는다(막힐 뿐 무너지지 않음). Task258Tests는 두 번 시도 한도를 썼으므로 **교정을 철회했고 `SubtitleExport.swift`는 HEAD와 같다.** Export 정지 교정은 **전달되지 않았다**.
+- 대체 설계 r3(제안): 동시 reader 해체 없이, 이 reader의 `customVideoCompositor`에 있는 대기 요청을 기존 장부의 실패 경로로 끝내는 방식이다. 증거 폴더 `PROPOSAL-T258-stall-r3.txt`에 적었다. 그 r3로도 남는 한계가 있다. 실행 중인 렌더는 기다리고, 디코더 수준의 정지나 제품 합성기를 쓰지 않는 Export는 끊지 못한다.
+
+*P1/Export 경계(D-081).* 원인을 교정 전에 확인했다. Task 257 SD709 경우(2.25배 맞춤, 변형 사각형 x240–1679)에서 기본 Core Image 경계 대 Export 합성기 차이는 프레임 0·5·15·22·29 모두 같았다.
+- Y 7196바이트, 최대 25, p95·p99 14, 전체 바이트 평균 0.049.
+- 위치는 왼쪽·오른쪽 2164, 위·아래 1434(경계 ±2 px 띠)다.
+- 내부·바깥·CbCr은 0이다.
+
+P1이 제품 경계 규칙을 쓰도록 바꾼 뒤 차이는 0바이트이고, 제품 규칙 직접 렌더 대조도 0이다. 계획기로 만든 계획에서 SD 640×480 맞춤, 1920×1080 무변형·0.5 축소가 P1 = Export 0바이트다. 세로(100·225·300·600 %)와 3레이어는 현재 P1 부적격이라 P1 비교가 아니다. Export 쪽 경계 동작은 바뀌지 않았다(제품 합성기 코드 변경 없음, DEBUG 훅만 추가). SD601은 P1 부적격이며 P1 비교로 보고하지 않는다.
+
+*P3(D-082).* 최적화 DEBUG 앱 T258-B1의 영향받는 OFF/ON 회귀와 Engine suite(G1–G3)로 조건을 충족해, 한정 기술 수락을 기록했다. transform ON a1 `drag.cornerResize`는 INCONCLUSIVE다(제스처는 시작했고 기록은 없었다, a2 11/11 통과, 이 장면은 P1 부적격). parity 첫 실행 rc=2는 runner의 fixture 규칙 누락에 따른 PREPARATION_FAILURE였다(앱 실행 없음).
+
+*최적화 DEBUG 앱 T258-B1.* xcodebuild 명령행 `SWIFT_OPTIMIZATION_LEVEL=-O`를 작업에만 적용했다. 프로젝트 Debug 설정(`-Onone`)은 편집하지 않았다. 빌드 로그 확인: OnTheFrameEngine·OnTheFrame 모든 컴파일에 `-O`·`DEBUG`·`-enable-testing`. ad hoc 서명, bundle id와 entitlement(sandbox 포함)는 T255-C1과 같다. 실행 파일 `98d3be07…`. DEBUG 전용 진입점 `-OTFT258`(`T258SelfTest.swift`)이 기존 내부 DEBUG Spectrum 경로(`ExportService.exportSpectrumTimeline`)를 부르고, 공개 Spectrum Export gate는 그대로다.
+
+*앱 실측(D-078, FHD 30 fps; 실시간 배수 = 출력 길이 ÷ 전체 Export 벽시계).*
+- 10초(3회씩): w1 7.37–8.31×, w2 7.38–7.95×, w3 7.75–7.86×.
+- 60초(2회씩): 8.65–8.69×, 7.86–8.12×, 7.91–7.94×.
+- 300초(1회씩): 8.75×, 7.99×, 8.20×.
+- 디코드 프레임 수는 모두 정확하다(300/1800/9000).
+- 모든 작업이 최소·권장·최적화 목표(≥ 3.0×)를 넘었다. 첫 실행(차가운)이 가장 느리다(7.37×).
+- 단계(60초 w3 평균 ms): 준비 3.24(footprint 1.66, 래스터 0.73, 분석 0.57, pixelCount 0.25), 합성 0.71, 프레임 복사 0.08, 원본 프레임 0.02. 새 제품 병목은 없어 알고리즘을 바꾸지 않았다.
+
+*D-067 앱.*
+- render 평균 1.06–1.83 ms, p95 1.37–2.58 ms(기준 안).
+- 정지 탐색 p95 9.2/23.8/23.6 ms(Preview 계획, 빠진 프레임 0).
+- Export 비율 NOT_VERIFIED.
+- **D-080 메모리:** 정의는 측정 전에 코드에 고정했다.
+  - 측정값: 차가운 58.1 MiB, 따뜻한 기준선 253.6 MiB(초기화 195.4 MiB), 최종 유지 124.5 MiB.
+  - **유지 증가 −129.1 MiB(≤ 50 MiB 충족)**.
+  - 주기별: 취소 6/6(출력 없음), 완료 6/6(300프레임), 작업별 최대 343–365 MiB.
+  - 주기 0–2에서 +8 MiB가 오른 뒤 단계적으로 줄었다. 시스템이 버퍼 풀을 회수한 것으로 보이며 원인은 미확인(RECORD)이다.
+  - Task 257의 +114.2·+7.4 MiB 기록은 보존한다.
+
+*소유자 확인(대기).* `owner/launch-T258-owner.zsh`가 새 실행 폴더를 만들고, 12초 확인 타임라인을 앱이 직접 만든다(V2 0.45배 변형, 2초 무음 뒤 소리, Spectrum 전체, 자막 4–6초). 그 타임라인을 한 번 Export(자동 확인: 360프레임, 12.0초, AAC 스테레오)한 뒤 편집기에 연다. 실제 화면 수락은 소유자 관찰 전까지 대기다. 픽셀 버퍼 결과는 physical scan-out 검증이 아니다.
+
+*소유자 확인 결과(2026-12-10, 소유자 보고, D-083).* T258-B1에서 7/7 PASS를 보고받았다. 항목은 처음 무음, 2초 뒤 Spectrum 반응, 4–6초 자막 공존, 10초 근처 무음, 왼쪽 위 변형 영상 가장자리, QuickTime 결과 비교, 소리·Spectrum 동기다. 소유자의 시각·청각 관찰이며 스크린샷·픽셀 측정·정량 scan-out 증거가 아니다.
+
+*관문 불변.* D2 POLICY_APPROVED, P1 CONDITIONALLY_ACCEPTED_TECHNICAL, P2 D-077, P3 D-082(한정 기술 수락), L4 MEASURED_RECORD, 전체 성능 PENDING, CIContext NON_SHARED, Preview correction ACCEPTANCE_PENDING, blackout 원인 UNCONFIRMED, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED, 형식 12.
+
 ### 0.88 Task 257 — Spectrum Export 최적화 빌드 처리 속도·계측 부담·P3 SD709 차이 진단 (2026-12-09–10)
 
 *범위.* Task 256 checkpoint(`7199dfe`·`d242018`, 게시) 뒤 미커밋 작업. 제품 소스 변경 없음(`8df556b..HEAD` 제품 경로 diff 0줄). 측정은 작업 전용 SwiftPM 하네스(app/Engine 경로 의존, `-c debug -Xswiftc -O`)로 했다. 실행 시 DEBUG=true·debug assert 꺼짐을 확인했다. 배포용 Release 앱이 아니다. 빌드는 계획 2·교정 2(모두 하네스 전용, G4 v3 중지 없음)로 예산을 모두 썼고 앱 빌드는 0이다.

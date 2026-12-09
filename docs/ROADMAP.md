@@ -707,6 +707,14 @@ native finish 정지 시 job/temp/scope/slot도 계속 대기하므로 hard time
 - ✅ **task 254 편집기 닫기 Preview 정리(D-071)와 검증 준비(2026-12-09, 소유자 수락, 검증 범위 안):** D-071 구현·자동 검증, 프로젝트 전환 뒤 이전 항목 유지 RECORD, R-51 Q1–Q6 통제 범위 통과, Q7·P3 제안, 정리 후보 제안. 관문 불변. [설계 §0.85](PREVIEW-INTEGRATION-DESIGN.md#085-task-254--편집기-닫기-preview-정리d-071r-51-q1q6-적용저장공간-정리-제안g4-앱-세션-검토-2026-12-09)
 - ✅ **task 255 최종 준비와 Spectrum 통합 준비(2026-12-09, 소유자 수락, 검증 범위 안; 마무리 결정 D-073–D-076):** 프로젝트 전환 유지 원인 = 하네스 참조(제품 결함 미확인), A14 writer 격자 현재 소스 자동 검증, Q7 단계 측정 NOT_RUN(제품의 `cICP` P3 PNG 거부 RECORD), G4 직접 실행 sandbox로 차단, P2/P3/Spectrum 의존 분류와 P3 실행 제안. 관문 불변. [설계 §0.86](PREVIEW-INTEGRATION-DESIGN.md#086-task-255--프로젝트-전환-preview-유지-원인a14-writer-현재-소스-실행q7-정지-이미지g4-직접-실행p3spectrum-의존-분류-2026-12-09)
 - ✅ **task 257 Spectrum Export 처리 속도(2026-12-09–10, 소유자 수락, 하네스 측정 범위; 결정 D-079·D-080):** 최적화 하네스 측정에서 모든 작업이 D-078 목표(≥ 3.0×)를 넘었다(최소 5.5×). 제품 코드 변경 없음. Export pump 정지 1회 INCONCLUSIVE. P3 SD709 차이는 합성기 경계 차이로 확인했고 P3 공식 수락은 미선언. 관문 불변. [설계 §0.88](PREVIEW-INTEGRATION-DESIGN.md#088-task-257--spectrum-export-최적화-빌드-처리-속도계측-부담p3-sd709-차이-진단-2026-12-0910)
+- ✅ **task 258 Export 신뢰성·Preview/Export parity(2026-12-10, 소유자 수락, 검증 범위 안; 결정 D-081–D-083):**
+  - P1 경계를 제품 합성기와 맞췄다(0바이트).
+  - P3 한정 기술 수락(D-082).
+  - 최적화 DEBUG 앱 실측: 7.37–8.75×, D-080 메모리 충족.
+  - Export 정지 교정은 시험 중 프로세스 붕괴로 **철회**했다(미전달). 대체 설계 r3는 제안이다.
+  - 실제 화면 소유자 확인 7/7 PASS(소유자 보고, 정량 scan-out 아님; D-083).
+  - Export 정지 교정은 task 259에서 r3로 진행한다.
+  - 관문 불변. [설계 §0.89](PREVIEW-INTEGRATION-DESIGN.md#089-task-258--export-정지-진단p1-경계-정렬p3-한정-수락최적화-debug-앱-실측-2026-12-10)
 - ⏳ **task 256 P3 회귀와 Spectrum Export 후보 통합(2026-12-09, 미커밋, 소유자 검토 전):** D-075 정리 실행(9.97 GiB 회수), EditFix 30/30, P2 판정 행렬. P3와 Spectrum 단계는 처음에 P2 수락 결정 대기로 NOT_RUN이었고, 같은 날 D-077(P2 한정 기술 수락) 뒤 실행: P3 OFF/ON 제품 결함 0, DEBUG Spectrum Export 후보(기존 경로, 제품 코드 변경 없음) 자동 검증, D-067 Spectrum 측정(Export 비율 NOT_VERIFIED, Spectrum Export 성능은 RECORD). 공개 Spectrum Export BLOCKED·E4-d NO-GO. 마무리: P3 ON 검사 8개 검사별 검토, SD709 ON 표본 1개 차이로 P3 정식 수락 보류, D-078 기록. [설계 §0.87](PREVIEW-INTEGRATION-DESIGN.md#087-task-256--저장공간-정리-실행p2-판정-행렬editfix-재실행p3-선행-조건-판단-2026-12-09)
 - ✅ **task 253 Export 통합 준비(2026-12-09, 소유자 수락, 검증 범위 한정; 결정 D-069–D-072):** A7 연속 대체·수명 주기 자동 검증, A-010·F1 재현 0(열림), FHD 밖·4K 기술 탐침(공개 gate 불변), 혼합 레이어 충실도 RECORD와 R-51 기준 제안, 향후 R-59·R-60 기록. 관문 불변. [설계 §0.84](PREVIEW-INTEGRATION-DESIGN.md#084-task-253--export-통합-준비-a7-연속-대체a-010f1수명-주기fhd-밖-해상도혼합-레이어-충실도-2026-12-09)
 - ✅ **task 252 종료(2026-12-09, 소유자 수락, 검증 범위 한정):** M2 화면 표시는 소유자 시각 확인 3/3 PASS(수치·물리 휘도 주장 없음). G4 v3는 저장소 스크립트로 선택 적용한다. 남은 의무는 HANDOFF에 있다. 관문 불변. [설계 §0.83](PREVIEW-INTEGRATION-DESIGN.md#083-task-252-마무리--m2-교정-시도a7-선택-계층화면-시각-계측g4-v3-운영-통합-2026-12-09)
