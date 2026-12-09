@@ -4034,6 +4034,104 @@ task 218 전에 꼭 필요하지는 않다. 다만 P3 전에는 필요하고, ta
 - D-020 불변, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED
 - 알려진 화소·색 실패 4개, A7, A14, 수명 주기 감사 의무, 과거 회귀 판정을 보존한다.
 
+### 0.86 Task 255 — 프로젝트 전환 Preview 유지 원인·A14 writer 현재 소스 실행·Q7 정지 이미지·G4 직접 실행·P3/Spectrum 의존 분류 (2026-12-09)
+
+소유자 승인(2026-12-09). Task 254 checkpoint는 `5c737ab`(소스·시험)·`73585d3`(문서)로 게시했다. 이 절의 결과는 소유자가 검증 범위 안에서 수락했다(프로젝트 전환 유지 = 하네스 강한 참조, 전환 시험 33/33, A14 writer fixture 범위, K4·A14 과거 실패와 EditFix INCONCLUSIVE 보존). 마무리 때 D-073(Q7 기준), D-074(정지 이미지 색 정책: P3 범위 밖 색은 상대 색도 채널 잘림 후보, ICC와 일치하는 SDR `cICP`만 수용), D-075(동결 목록 정리 실행), D-076(`open` runner 유지, sandbox 변경 유예)이 승인됐다. Q7 구현·실행은 Spectrum 후보 통합 뒤로 미룬다. 관문 불변(D2 POLICY_APPROVED, P1 CONDITIONALLY_ACCEPTED_TECHNICAL, P2 INCOMPLETE, P3 NOT_STARTED, L4 MEASURED_RECORD, 성능 PENDING, CIContext NON_SHARED, Preview correction ACCEPTANCE_PENDING, blackout 원인 UNCONFIRMED, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED, 형식 12).
+
+**프로젝트 전환 뒤 이전 항목 유지(task 254 RECORD) — 원인: 시험 하네스가 붙잡은 참조.** task 254 `T254SelfTest.runKeep`은 K1에서 `item1 = s.player.currentItem`을 강한 지역 변수로 들고 시험 끝까지 유지한다(Debug `-Onone`에서 수명이 끝까지 간다). 항목은 제품 합성기·videoComposition·composition을 붙잡으므로 K4 관측과 일치한다. 새 DEBUG 시험 `T255SelfTest.runSwitch`는 weak 참조만 들고 같은 제품 경로(`requestNewProject` → `requestDiscard(.newProject)` → `resetProject` → `replaceProject`)와 다시 열기를 쓴다.
+
+| 세션(T255-C1, open, 격리 저장소) | 결과 | 확인한 것 |
+|---|---|---|
+| switch-1 | 15/15 | S1 확정 전환에서 항목·합성기·videoComposition·composition 해제(44 ms), D-071 정리 호출 0. S2 취소한 전환은 같은 항목 유지(세대 불변). S3 재생 + seek 140 뒤 B 열기: 해제, 재생 멈춤, 정확한 프레임 226#14·#15. S5 A/B 4회 반복: 매번 이전 항목 해제, 정확한 프레임. S6 다시 열기 후 재생. S7 Export 중 전환은 기존 정책대로 거부되고 Export 완료. 프로젝트 파일 불변 |
+| switch-p1(`-OTFProductionPreviewP1`) | 18/18 | 위에 더해 S4: 붙잡힌 오래된 P1 선택(g24)이 전환 뒤 도착해 버려짐(dropped 24·25), 재설치 0, 붙잡혔던 결과까지 해제 |
+| keep-1(T254 시험, C1) | 16/17 | K4.previousItemReleased FAIL 그대로(하네스 강한 참조, 위 원인). 판정은 고치지 않았다 |
+
+- **결론:** 제품 소유 결함은 확인되지 않았다(AUTOMATICALLY_VERIFIED, 위 범위). D-071은 바꾸지 않았고, 전환마다 정리 호출을 넣지 않았다(S1 정리 호출 0). 제품 소스 변경 없음.
+- **세션 종료 결함(HARNESS):** 두 switch 세션은 결과를 약 18 s에 기록한 뒤 `Report.finish`의 종료 요청으로 앱이 끝나지 않아 runner 상한(600 s, 240 s)에서 SIGTERM으로 끝났다(남은 프로세스 0, 충돌 0). 가설: S7 뒤 종료 확인 경로로 들어감(미확인). 판정 데이터에는 영향이 없다.
+
+**회귀(T255-C1, open).** A7 연속 대체 19/19, task 253 수명 주기 11/11, task 254 close-playing 15/15, close-selection 18/18. EditFix는 두 시도 모두 26/30(B 끌기 4개)이며 모두 `key false active false`였다. 그때 콘솔 화면이 잠겨 있었다(`IOConsoleLocked`·`CGSSessionScreenIsLocked` true; HIDIdleTime 약 1015 s는 보조 정보). **INCONCLUSIVE(환경)**, 시도 예산 소진, 잠기지 않은 세션에서 다시 실행해야 한다. task 254 C1의 EditFix 30/30 기록은 그대로다.
+
+**A14 writer 반복 프레임 — 현재 소스 실행(T255-E1, Engine 세션 1회).** `SubtitleExportTests.testMixedFpsGapsAndEndThroughR` **통과**(37.1 s, 기존 단언 그대로). 동반 시험 `Task255Tests.testT255A14_WriterGridCompanion` 통과: 같은 타임라인(23.976·29.97 fps, 빈틈, 끝 소리)을 session과 subtitle writer로 내보내 판정했다.
+- 두 출력: 395 프레임 = 타임라인 395, 1920×1080 avc1, 영상 13.167 s, AAC 48 kHz 2ch 12.167 s, 시작 0, 판정 불일치 0, 빈틈 프레임 95, 소리 시작점 10/10 일치, 자막 경계 15/15 통과.
+- 컨테이너 표(stts·ctts·elst)로 독립 계산한 표시 시각은 0…394 정확(중복·누락 0). 샘플 수준 출력은 edit list(media time 40/600 s)를 적용하지 않아 2프레임 밀린 값을 돌려준다. 그래서 동반 기록의 `ptsSortedIsGrid0toN=false`는 측정 방법의 산물이다(HARNESS 기록, 제품 결함 아님).
+- reader 표본 345개 / 출력 395 프레임. reader에 없는 50개 프레임은 모두 반복 프레임(13)·빈틈 검정 구간·끝 반복이며, "앞 프레임과 기대값이 다른데 reader에 없는 프레임"은 0이다. reader 표본 수와 출력 프레임 수가 같다고 요구하지 않았다.
+- **판정:** writer 격자 반복 프레임 의무는 현재 소스로 AUTOMATICALLY_VERIFIED(이 fixture 범위). 이전 HARNESS_FAILURE 두 건은 보존한다. A14 전체 처분(승인된 종료)은 바꾸지 않는다.
+
+**Q7 정지 이미지 — 실행 중단과 제품 발견.** `testT255Q7_StillImageStages`가 fixture 생성 뒤 제품 `StillImageProbe`에서 `unsupportedProfile`로 멈췄다. macOS ImageIO가 쓴 Display P3 PNG에 `iCCP`(Display P3 ICC)와 함께 `cICP`(12/13/0/1 = P3 원색, sRGB 전달, full range)가 들어가는데, 제품 탐지기는 `cICP`가 있는 PNG를 모두 거부한다(`StillImageProbe.swift`의 `cICP`/`mDCv`/`cLLi` 거부). **RECORD(제품 동작, 이미지 가져오기는 DEBUG gate 뒤):** 이 Mac이 만드는 Display P3 PNG를 제품이 받지 않는다. 화면 캡처 등 다른 출처의 P3 PNG도 같을 수 있지만 확인하지 않았다(가설). 정책 변경은 하지 않았다.
+- Engine 세션과 교정 빌드 예산을 모두 써서 Preview·pre-encode·decoded Export 단계 측정은 **NOT_RUN**이다(Q7은 RECORD 유지).
+- **독립 오프라인 결과(`q7-offline-T255-v2.json`, 제품 경로 없음):**
+  - fixture: 저장값 = 의도값(최대 차이 0). P3 PNG·JPEG의 ICC에서 원색 0.680/0.320·0.265/0.690·0.150/0.060을 복원했다. sRGB JPEG에는 ICC가 없다(가정 sRGB 경로).
+  - P3 → Rec.709(D65)로 바꾸면 24개 패치 중 10개가 범위 밖이다(c1·c2·c4·c5·원색 6개).
+  - Lab에서 비교하면, 채널별 잘림이 단순한 밝기 보존 압축보다 채도 손실과 색상 이동이 작거나 같다. 예: pR 잘림 ΔC −29.0·Δh −5.2° 대 압축 ΔC −43.1·Δh −13.3°, pG −38.0·−0.9° 대 −58.1·+6.3°, c2 −8.9·−5.8° 대 −25.3·+2.2°. ΔL은 잘림에서 ±2.0 이내다.
+  - 제품이 실제로 잘라 내는지(ColorSync 8-bit sRGB 작업 이미지)는 측정하지 못했다.
+
+**Q7 기준 후보(task 255 제안 → D-073으로 승인).**
+- Q7-1 범위 안 패치(중립·범위 안 색): 원본 코드에서 ICC 정의와 D-066으로 독립 계산한 기대값 대비 pre-encode ≤ 2, decoded ≤ 3 코드값(Q1–Q3과 같은 형식). JPEG는 독립 디코드 값을 기준으로 해 손실을 분리한다.
+- Q7-2 범위 밖 패치: 선택한 정책의 기대값 대비 ≤ 2 코드값. 별도로 Lab ΔL ≤ 3, |Δh| ≤ 6°를 RECORD한다.
+- Q7-3 알파: 패치 내부는 정의한 혼합 모델(sRGB 부호화 영역의 premultiplied 혼합) 대비 ≤ 3. 1화소 경계와 램프는 RECORD.
+- Q7-4 기하: 모서리 표지 중심 오차 ≤ 1 px, 맞춤 경계 bbox ±1 px.
+- Q7-5 Preview 입력 대 pre-encode: Q4와 같다(평균 ≤ 0.01, 최대 ≤ 1).
+- 측정 불확실성: 8-bit 양자화 ±0.5와 4:2:0 크로마 평균이 있으므로 패치 내부 중앙 1/2만 쓴다.
+
+**범위 밖 색 정책 선택지(task 255 제안 → D-074: (A) 상대 색도 채널 잘림을 후보로 평가).**
+- (A) 현행 추정 — 상대 색도 잘림(ColorSync 8-bit sRGB 작업 이미지). 색상 이동이 작고 구현 변경이 없다. 실제 동작 확인이 필요하다.
+- (B) 지각 의도 매핑. 범위 안 색도 바뀌므로 Q7-1과 충돌할 수 있다.
+- (C) 넓은 작업 공간(확장 선형) 후 출력에서 잘림. Rec.709 출력 결과는 (A)와 거의 같고 메모리·성능 비용이 있다.
+- 공통 선결: `cICP`가 들어 있는 P3 PNG를 받을지(ICC와 cICP가 일치할 때만 등) 결정해야 한다.
+
+**G4 앱 세션 — DEBUG 결과 폴더 인수(`-OTFResultFolder`).** `applicationWillFinishLaunching`에서 검증한다(정규화된 절대 경로, 관리 Results 아래, realpath 일치 즉 심볼릭 링크 없음, 현재 사용자 소유의 기존 폴더). 통과하면 같은 열기 경로로 한 번만 디스패치하고, LaunchServices가 문서 폴더를 따로 주면 충돌로 거부한다.
+
+| 시험(직접 실행, g4watch3 아래) | 결과 |
+|---|---|
+| 관리 Results 밖 | 거부·종료 6.6 s, 쓰기 0 — PASS |
+| 심볼릭 링크 경로 | 거부("symbolic link in path") — PASS |
+| 없는 폴더 | 거부, 폴더 생성 0 — PASS |
+| open + 인수 동시(충돌) | 거부("conflicting document folder") — PASS |
+| 직접 실행 switch(2회) | 인수 디스패치 1회 확인(os_log `open URLs count=1`), 그러나 reference를 읽지 못하고 `out/`·결과를 만들지 못한 채 `importAll` 120 s 대기 뒤 종료. G4 소유 1·밖 0, 중지 없음 — **BLOCKED** |
+
+- **원인:** 앱은 App Sandbox(`app-sandbox`, `files.user-selected.read-write`, `bookmarks.app-scope`)로 서명된다. 실행 인수로 받은 경로에는 sandbox 확장이 없고, LaunchServices 문서 열기에는 있다. 그래서 직접 실행 자체 검사는 결과 폴더를 읽고 쓸 수 없다. 활성화·초점은 잠긴 콘솔 때문에 확인하지 못했다.
+- 운영 runner는 `open` 방식 그대로 두었다(통합하지 않음).
+- 남은 방법은 모두 소유자 결정이다: DEBUG 전용 sandbox 예외 entitlement, 사전 발급 보안 범위 북마크, 앱 컨테이너 안 결과 폴더.
+- 이 과정에서 zsh 내장 `log`가 `log show` 호출을 가로채 아무것도 출력하지 않은 일이 있다(이후 `/usr/bin/log`). 사고 기록에 남겼다.
+
+**저장공간 정리 TSV(실행 승인 없음).**
+- 동결 대상: `retirement-candidates-T254.tsv` SHA-256 `e7d5fcd4a9cea845e3b7d84b53344f8619f1da49d7157fa3adb17509ed284f70`.
+- 후보 91개, 빌드 폴더 31개. 앱 중간 산출물 75개 4.71 GiB, 끝난 Engine 산출물 16개 5.27 GiB. TSV 기록 10,466,532 KiB, 현재 10,464,496 KiB.
+- 검증 결과 문제 0건: 중복·겹침·링크·경계 이탈 0, manifest 1,837개 참조 0, 보호 항목 0, 열린 파일 0, 활성 빌드 없음.
+- 두 경로가 약 1 MiB 줄었고 경로 목록은 같아 새 판을 만들지 않았다. 새 T254/T255 DerivedData는 동결 목록 밖이다(목록을 넓히지 않음).
+
+**P2/P3/Spectrum 의존 분류(제안).**
+
+| 항목 | 분류 | 근거 |
+|---|---|---|
+| P2 수락 자체(관문) | BLOCKS_P3 | §15 정의: P3는 P2 수락 뒤 |
+| A-010·F1(재현 0, 열림) | BLOCKS_P3(P2 열린 항목) | §0.84; 재현 0만으로 닫지 않음 |
+| A14 writer 격자 | 해소(이 절, fixture 범위). 나머지 A14는 LONG_TERM_VERIFICATION | 승인된 종료 유지 |
+| 프로젝트 전환 유지 | 하네스 원인. RECORD_ONLY(K4 FAIL 보존) | 위 switch 33/33 |
+| EditFix C1 재실행 | BLOCKS_P3(OFF/ON 묶음에 포함) | 잠긴 콘솔로 INCONCLUSIVE |
+| R-51 영상 Q1–Q6 | BLOCKS_PUBLIC_RELEASE | 통제 범위만 만족, 전역 미수락 |
+| Q7 정지 이미지 | BLOCKS_PUBLIC_RELEASE(이미지 기능 공개 시) | 실행 미완, `cICP` 거부 RECORD |
+| 화면 scan-out | LONG_TERM_VERIFICATION | 장비 계측 필요 |
+| 전체 P1 성능 수락 | BLOCKS_SPECTRUM_CANDIDATE(Spectrum 부하에서 D-067 재측정) | D-067은 FHD 영상 범위만 |
+| 엄격한 hard 상한 | LONG_TERM_VERIFICATION | G4는 표본 감시 |
+| G4 앱 세션 통합 | RECORD_ONLY(도구) | sandbox로 차단, open runner 유지 |
+| Spectrum composition·오디오 계보(Export 경로 제품 합성기 parity) | BLOCKS_SPECTRUM_CANDIDATE | task 251 뒤 미실행 |
+| P3 OFF/ON 회귀 | BLOCKS_SPECTRUM_CANDIDATE | E4-d 재검토 전제 |
+| ColorPrimaries#2·USD576 | RECORD_ONLY | D-066/RECORD |
+
+**P3 실행 제안(미실행).**
+- 대상은 T255-C1 또는 같은 소스의 후보이고, 잠기지 않은 콘솔에서 실행한다.
+- 같은 묶음(EditFix, CopyPaste, Lane, R-52/R-55, Preview/A7 단일·연속, 닫기·전환 T254/T255, ColorFidelity·R-51 Q1–Q6, 자막 writer, Spectrum overlay Preview)을 P1 플래그 꺼짐/켬으로 두 번 돌린다. 앱 세션은 각 600 s 이하이고, Engine 세션은 A14·색 묶음 1회다.
+- 통과 조건: 두 상태에서 기존 판정이 같거나 나아질 것. 새 FAIL은 원인을 분류한다.
+
+**다음 Spectrum Export 후보 통합의 최소 묶음(제안).**
+1. Spectrum overlay를 포함한 Export 경로의 제품 합성기 parity 시험(DEBUG, 공개 경로 차단 유지).
+2. Spectrum 부하에서 D-067 측정.
+3. 위 P3 실행.
+4. E4-d 재검토 자료.
+
+공개 Spectrum Export는 계속 막아 둔다.
+
 ### 0.85 Task 254 — 편집기 닫기 Preview 정리(D-071)·R-51 Q1–Q6 적용·저장공간 정리 제안·G4 앱 세션 검토 (2026-12-09)
 
 소유자 승인(2026-12-09). Task 253 checkpoint는 `30acabe`(시험)·`cddb810`(문서)로 게시했다. 이 절의 결과는 소유자가 검증 범위 안에서 수락했다(유지 시나리오 16/17과 프로젝트 전환 RECORD 보존). 관문 불변.
