@@ -4034,6 +4034,204 @@ task 218 전에 꼭 필요하지는 않다. 다만 P3 전에는 필요하고, ta
 - D-020 불변, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED
 - 알려진 화소·색 실패 4개, A7, A14, 수명 주기 감사 의무, 과거 회귀 판정을 보존한다.
 
+### 0.83 Task 252 마무리 — M2 교정 시도·A7 선택 계층·화면 시각 계측·G4 v3 운영 통합 (2026-12-09)
+
+**소유자 승인(2026-12-09):** D-066·D-067 수락, 측정한 FHD 성능 결과 다섯 가지를 그 작업량 범위에서 수락(전체 P1 성능 수락은 PENDING), 자동 M1·M3를 Engine·합성 범위에서 수락, M2 추가 시도 1회, A7 선택 계층 진단, 화면 시각 계측 검토, G4 강화 검증과 조건부 운영 통합, 마지막 교정 빌드 1회 사용. 기록: [D-068](DECISIONS.md).
+
+**변경(DEBUG·시험 전용, 제품 경로 불변).** `ProjectStore.swift`의 DEBUG 블록에 A7 시험용 갈고리 세 개(`testSelectionDelay`, `selectionReturnedHookForTest`, `staleSelectionDroppedHookForTest`)를 추가했다. 새 `T252FinalSelfTest.swift`(`#if DEBUG`)와 `OnTheFrameApp.swift` DEBUG 분기 두 개를 추가했다. `#if DEBUG`를 걷어 낸 텍스트는 세 소스 모두 HEAD와 같다(스크립트로 비교, 음성 대조 포함). 교정 빌드 T252-F는 1회, 253 s 걸렸고 gate OK였다. 기존 0.5 s 표본기에서 컴파일러 최대는 1240.7 MiB(C3 빌드 1239.6 MiB와 같은 수준), 트리 최대는 1893 MiB였고, guard 중지는 없었다. 새 파일의 경고는 0개다.
+
+| 항목 | 상태 | 근거와 한계 |
+|---|---|---|
+| 하네스 사전 점검 | 완료 | 코드 검토로 컴파일 위험 표현을 미리 고쳤다(키워드 같은 변수 이름, 긴 문자열 식, 클로저 격리). `#if DEBUG` 밖 텍스트 동일성 확인. G4 v3는 합성 시험 r1에서 결함 1개(앞서 끝난 리더가 남긴 자식 누락), 통합 검토에서 결함 1개(아직 없는 DerivedData 폴더의 du 실패 → 시작 즉시 fail-closed 종료)를 발견해 r2·r3로 고쳤다. 실제 빌드 전에 실제 drive 흐름으로 리허설 2회를 했다. 결함은 모두 PREPARATION/HARNESS로 분류하고 기록을 보존했다 |
+| M2 창 이동 | AUTOMATICALLY_VERIFIED | 앱 자체 편집 창을 G52A(id 3, 144 Hz) → 내장(id 1, `CGDisplayIsBuiltin`) → G52A로 옮겼다. 배치 [3,1,3] |
+| M2 프레임 동기 | AUTOMATICALLY_VERIFIED | X2의 두 결함을 고쳤다. seek k−1(정확) 뒤 seek k를 하고, `itemTimeForDisplay == k`와 원본 id·프레임 비트가 모두 맞을 때만 받는다. SD601 타임라인 15 → id 225 #15, SD709 타임라인 45 → id 226 #15. 세 배치 모두 거부 0, 같은 시각을 다시 요구하지 않았다 |
+| M2 버퍼 일치 | AUTOMATICALLY_VERIFIED | 세 배치에서 평면 해시가 같다(SD601 `2a772043…`, SD709 `e1673dce…`). 첨부도 같다. `CGColorSpace` 첨부는 kCGColorSpaceCoreMedia709(ICC `a1096ca4…`, D-065 유지)다. p0/p5/p10/배경 Y는 16/125/235/68, Cb·Cr는 128 |
+| M2 화면 표시 | OWNER_VERIFICATION_PENDING | AVPlayerLayer가 화면에 낸 화소는 관측하지 않았다(캡처 없음). 버퍼 일치를 화면 표시 일치로 보지 않는다 |
+| M2 화면 표시(소유자) | OWNER_VERIFIED(시각 범위) | 소유자 M2 화면 확인(2026-12-09, T252-F `0a71f81e…`, SD601): G52A → XDR → G52A 스크린숏 3장 모두 PASS(눈으로 비교), 어두운 Preview 재발 없음. 시각 범위에서만 수락하며, 수치 RGB 동일·물리 휘도·같은 프레임 동일성은 주장하지 않는다(자동 M2 19/19는 별도) |
+| A7 선택 계층 오래된 결과 폐기 | AUTOMATICALLY_VERIFIED(단일 대체) | `-OTFProductionPreviewP1` 실행에서 세대 3의 선택이 돌아온 뒤 900 ms 붙잡았고, 그동안 세대 4(실행 취소)가 설치됐다. 세대 3은 실제 `guard g == self.generation`의 p1Selection 분기에 들어갔다(EditTrace `discard(stage=p1Selection)` + 갈고리). 세대별 종료는 정확히 1회였고, 대체된 세대는 설치되지 않았다. 늦은 도착 뒤 항목·경로·적용 세대·교체 수는 변하지 않았다. 버린 video composition·계획 composition은 해제됐다. 재생 헤드 프레임은 최신 타임라인(id 228 #15)이었고, 이후 실시간 재생에서 21/21 버퍼가 id·프레임과 맞았다 |
+| A7 연속 두 번 대체(burst 2) | HARNESS_FAILURE(NOT_EXERCISED) | 실행 취소·다시 실행이 세대를 두 번 올려서, 붙잡은 세대(5, 7)는 재구성되지 않았고 선택도 돌아오지 않았다. 제품 결함 증거는 없다. 빌드 예산이 끝나 고치지 않았다 |
+| 화면 시각 계측(PF) | RECORD, 화면 scan-out NOT_VERIFIED | 미리보기 뷰의 CADisplayLink(144 Hz)가 vsync 목표 시각마다 항목 비디오 출력에 새 버퍼가 있는지 물었다. 대상은 T252-M3 복사본, 12 s 재생이다. tick 1371, 새 버퍼 355, 구간 60…416(357프레임), 건너뜀 2(재생 시작 60→62, 97→99), 반복 0, 늦은 버퍼 0, 내용 비트 불일치 0이다. access log 버린 프레임은 값 없음(−1). 이것은 vsync에 맞춘 출력 가용성이며 화면에 실제로 그려진 프레임이 아니다. 공개 API의 AVPlayerLayer에는 프레임별 표시 콜백이 없다. 실제 표시 시각에는 Metal drawable presented handler(구조 변경) 또는 화면 캡처(권한 필요, 미승인)가 필요하다 |
+| D-067 측정 결과 | 측정한 작업량에서 수락(D-068) | §0.82의 FHD 짧은 fixture 결과. 이번 변경은 DEBUG 갈고리뿐이라 다시 재지 않았다. 전체 P1 성능 수락 PENDING |
+| G4 v3 원형 | AUTOMATICALLY_VERIFIED(합성) | libproc 표본(약 1 ms, ps 약 20 ms 대비), 새 세션·그룹, 리더를 끝까지 회수하지 않아 그룹 id 재사용 차단, 신원(pid+시작 시각 µs) 확인 뒤 신호, 이름 기반 kill 없음, 감시기가 죽으면 보호자 프로세스가 종료. 합성 r2 16/16과 r3 저장공간 3/3이 설계대로 동작했다(그룹 이탈·재부모화 추적, SIGINT 무시 프로세스는 우아한 경로 2.04 s·hard 경로 3.5 ms로 KILL, 감시기 SIGTERM·SIGKILL, PID 재사용 주입, 관측 실패 fail-closed, 리더 뒤 남은 자식, 감시 표본기 이상 없음). 같은 모양의 무관한 감시 대상 2개는 살아남았다. 유휴 부하 CPU는 0.1 s 간격 3.6%, 0.5 s 간격 1.6%(한 코어 기준) |
+| G4 v3 운영 통합 | AUTOMATICALLY_VERIFIED(이 빌드 runner) | T252-F 빌드를 g4watch3 r3 아래에서 실행했고, 기존 0.5 s 표본기는 그대로 병행했다. 표본 2390, 간격 중앙값 0.107 s·최대 0.116 s, 감시기 CPU 1.6%. 컴파일러는 소유 프로세스로 잡혔다(최대 1248 MiB, 일부는 그룹 밖이지만 계보로 추적). 정지 0, 남은 프로세스 0. 리허설 FR1(정상)·FR2(축소 한도 → 우아한 정지, drive exit 5) 통과. 앱 세션 runner에는 적용하지 않았다(`open`으로 띄운 앱은 launchd 자식이라 소유를 증명할 수 없다. 기존 runner의 TERM→KILL 유지) |
+| 엄격한 hard 상한 | 미충족(유지) | 표본 뒤 감지·종료이므로 초과량 = 한 간격의 증가 + 종료 시간이다(합성 hard 128 MiB에서 162 MiB). 메모리 rlimit은 macOS가 강제하지 않는다. 진짜 저장공간 상한에는 할당량 볼륨 같은 기반 변경이 필요하다(미승인) |
+| `ColorPrimaries#2` | RECORD 유지 | M2 앱 탭 6/6에 표기가 나타났지만, 평면 해시는 세 배치에서 같다 |
+| USD576 | RECORD 유지 | 변경 없음. 경계·보간·인코더 설정을 바꾸지 않았다 |
+
+**G4 재현:** 저장소의 `app/scripts/g4watch3.py`(r3와 바이트 동일)·`g4work3.py`·`g4-suite.zsh`를 저장소 사본으로 다시 돌려 합성 17/17이 예상대로 나왔다. 통합은 감싸는 명령으로 **선택 적용(opt-in)** 한다. `build.sh`·기본 표본기·앱 세션 runner에는 들어 있지 않다(app/README).
+
+**보존:** X1·X2 결과, E2 과거 실패, C2 FAIL, M1·M3 자동 수락 범위(소유자 수동 PASS 아님). 관문은 바뀌지 않았다. D2는 D-066 범위에서 POLICY_APPROVED다. P1은 CONDITIONALLY_ACCEPTED_TECHNICAL, P2는 INCOMPLETE, P3는 NOT_STARTED, L4는 MEASURED_RECORD, 전체 성능 수락은 PENDING, CIContext는 NON_SHARED, Preview correction은 ACCEPTANCE_PENDING, 원래 blackout 원인은 UNCONFIRMED, E4-d는 NO-GO, 공개 Spectrum Export는 BLOCKED, R-51/D-052는 UNFULFILLED다. A14, A-010, F1, 전체 parity, 독립 색 충실도, FHD 밖 해상도 의무는 남아 있다.
+
+### 0.82 Task 252 확장 — 결정 반영·A7 내부 분기·P1 기준 측정·자동 M1–M3·G4 강제 설계 (2026-12-09)
+
+**소유자 결정(2026-12-09):** D2 정책 승인([D-066](DECISIONS.md)), P1 성능 기준 검증용 승인([D-067](DECISIONS.md), 성능 수락은 PENDING), `ColorPrimaries#2` RECORD 유지, G4 강화 강제 설계·검증 승인, A7 내부 진단 하네스 승인, USD576 가장자리 연화 RECORD 유지·추가 조사, M1–M3 자동 실행. 무인 실행. 공개 기능 활성화·릴리스 승인 없음.
+
+**변경(미커밋):** `ProductFrameCompositor.swift`에 DEBUG 전용 `testHooks`(요청 수락·렌더 전·전달 전·종료·렌더 시간 관찰 지점과 장부 진단 켜기). 시험에서만 설정하며 앱은 설정하지 않는다. `#if DEBUG` 블록을 뺀 텍스트는 HEAD와 바이트 단위로 같다(검사 스크립트로 확인). 새 시험 `Task252ExtensionTests.swift`. 앱 C3 실행 파일은 다시 빌드하지 않았다(C3 앱 = 계측 이전 소스). 기존 시험·허용 오차·관문 상태 불변.
+
+**빌드(확장 예산: 계획 2·교정 2):** X1(계획 1) 5/5 통과, 226 s, 최대 컴파일러 770 MiB. X2(교정 1, M2만) 창 이동 확인·프레임 비교 하네스 결함 FAIL, 140 s, 707 MiB. X3(계획 2) 계측이 들어간 소스(관찰 지점 꺼짐)로 영향받는 Engine 회귀 90개: 실패 0, 건너뜀 7(기존부터 비활성인 IMG1A 묶음). SharedFramePreview 41, ExportEndToEnd 7, RenderEquivalence 7(합성기 결정성 포함), SubtitleExport 7, SourceColorNormalizer 6, CompositionEdgeCoverage 5, MultiLaneExport 3, PreviewColorDiagnostic 1, Task252Validation 6. 315 s, 최대 컴파일러 712 MiB. 교정 1회는 쓰지 않았다. guard 중지 없음.
+
+| 항목 | 상태 | 근거·한계 |
+| --- | --- | --- |
+| D2 정책 | POLICY_APPROVED (D-066) | 구현 변경 없음. 1.961 모델 ≠ 공식 BT.709 OETF ≠ BT.1886. 보편 충실도 인증 아님, R-51 미충족 |
+| A7 장부 드문 분기(제품 합성기) | AUTOMATICALLY_VERIFIED(강제, 내부 관측) — 단 "오래된 선택 폐기"는 NOT_EXERCISED | player: 수락 44 = 종료 44, 각 1회, 알 수 없는 종료 0. 강제한 늦은 완료(다른 스레드 취소가 렌더 중 도착) → `cancelled`로 전달(composed 아님), 렌더 안 재진입 취소 → 가로채기 1·버린 렌더 1, 종료 호출 안 재진입 → provablyEntered 1·`composed` 1회. 대기 2, 취소 중 수락 3(관측, 결정적 강제 아님), 미해결 0, 남은 요청 0, 합성기·normalizer·CIContext·항목 해제, 복구 프레임 15 기준과 동일. reader: 120/120 각 1회, 강제 취소로 109프레임 읽힘·상태 완료, 해제. 이후 Export 120프레임 기준과 동일. 가로채기는 렌더 끝(마지막 접근자 뒤)에 넣어 종료 뒤 접근자 호출 0 — 렌더 도중 접근자 호출이 남은 변형은 강제하지 않았다. SharedFramePreview 선택 계층의 폐기는 이 하네스 범위 밖 |
+| P1 기준 (1)–(4) | 측정값 기준 충족(RECORD), **성능 수락 PENDING** | 아래 표 |
+| P1 기준 (5) 실시간 재생 | 출력 전달 RECORD, 화면 표시 NOT_VERIFIED | 아래 |
+| 자동 M1 표기 없는 SD | AUTOMATICALLY_VERIFIED (Engine 수준) | 아래 |
+| 자동 M2 창 이동 | 창 배치 전환 AUTOMATICALLY_VERIFIED, 프레임·화소 안정성 FAIL(하네스), 화면 표시 OWNER_VERIFICATION_PENDING | 아래 |
+| 자동 M3 여러 영상 + 자막 | AUTOMATICALLY_VERIFIED (Engine 수준) | 아래 |
+| G4 강화 강제 | 원형 합성 검증 완료, 운영 runner 미적용(소유자 결정) | 아래 |
+| `ColorPrimaries#2` | RECORD 유지 | 새 관측 아래 |
+| USD576 가장자리 연화 | RECORD 유지 | 제한 조사 아래 |
+
+**P1 기준 측정(X1, 이 Mac, 짧은 생성 fixture, 120프레임, 각 3회 교대·cold/warm 구분).** 렌더 = 합성기 normalizer 렌더(디코드·인코드 제외).
+
+| 경우 | 렌더 평균 / p95 / 최대 (ms) | Export 제품/기본(중앙값 비) | seek p95 제품 / 기본 (ms) |
+| --- | --- | --- | --- |
+| 레이어 1 (세션 경로) | 0.79 / 1.28 / 5.52 | 0.995 | 10.5 / 9.5 |
+| 레이어 3 (세션 경로) | 1.38 / 2.13 / 8.41 | 0.87 | 24.7 / 28.8 |
+| 레이어 3 + 자막 (writer 경로) | 1.58 / 2.30 / 5.25 | 0.94 | 24.3 / 26.6 |
+
+- seek은 정확한 표시 시각 확인을 포함한다(목표 24개, 누락 0).
+- 유지 메모리: Export·취소 6주기 전 54.3 MiB → 후 54.9 MiB(+0.6 MiB, 주기 중 최대 92 MiB).
+- 실시간 재생(기준 5): 기존 1080p Export(9240프레임)의 40초 지점부터 30초를 1배속으로 재생하고, `AVPlayerItemVideoOutput`을 약 5 ms 간격으로 폴링했다.
+  - 제품: 897프레임 연속, 출력에 오지 않은 프레임 0, 간격 0, 재생 시계 대비 지연 p95 4.8 ms(폴링 간격 수준), 렌더 평균 1.91 ms, CPU 2.6 s, 최대 footprint 122 MiB.
+  - 기본: 897프레임 연속, 누락 0, CPU 1.4 s.
+  - 접근 로그에는 사건이 없었다.
+  - AVPlayerLayer 표시·vsync 단계는 관측하지 않았다 → 화면 표시 기준 NOT_VERIFIED.
+- 구분: 디코더(기본 단일 읽기 120프레임 약 0.06 s), 합성기(위 렌더), 인코더(Export 약 0.5 s, 두 경로 같음), 표시(미관측).
+- GPU 측정 없음.
+
+**자동 M1(X1, 격리 사본 `T251-USD.mp4` da477970…, 원본 해시 불변).**
+- 추정 정책: 640×480 SD, 원색 SMPTE_C·전달 709·행렬 601, 모두 추정(inferred). 경로는 productNormalizer.
+- 정확한 Preview 탭(표시 프레임 15) = 합성기 출력(비트 단위 동일). 첨부는 CGColorSpace CoreMedia709와 `ITU_R_709_2` 문자열.
+- 출력 `T252-M1-USD-session.mp4`(acc2d3bb…), `T252-M1-USD-writer.mp4`(7c430934…): 각 30프레임·1.0 s·30 fps, colr nclx 1/1/1·video range(박스 직접 판독).
+- 디코드한 원본 ID 228·프레임 0–29가 두 파일 모두 일치. 자막은 프레임 5–24에 연속으로 있다(기대 5–24).
+- 독립 gen251 참조 대비(합성기·Preview·세션·writer 네 단계): 중립 0.00, 1.961 모델 색 패치 0.55(BT.709 OETF 9.96, 2.4 8.35), 가장자리 68/68, 자막 밖 최대 |dY| 4.
+- 앱 가져오기·타임라인 UI는 거치지 않았다(같은 planner·합성기·ExportService). 소유자 수동 PASS가 아니다.
+
+**자동 M2(X1 BLOCKED → X2).**
+- X1은 내장 화면의 한국어 이름 때문에 BLOCKED(하네스 결함)이었다. X2는 `CGDisplayIsBuiltin`으로 판별했다.
+- 화면: Odyssey G52A(ID 3, 배율 1, 프로파일 "Odyssey G52A", EDR 1), 내장(ID 1, 배율 2, "Color LCD", EDR 가능 16·현재 1.2).
+- 앱 소유 진단 창(AVPlayerLayer, resizeAspect)을 G52A → XDR → G52A로 옮겼다. SD601·SD709 모두 창 화면 ID [3,1,3](기대와 일치)이고 레이어 표시 준비가 됐다.
+- 같은 프레임·화소 비교는 하네스 결함으로 FAIL이다. 1단계는 seek 직후의 프레임 0 버퍼를 받았고, 3단계는 같은 시각으로 다시 seek해서 새 버퍼가 없었다. 시도 2회를 소진해 다시 실행하지 않았다.
+- AVPlayerLayer가 색 맞춤 후 낸 화소는 화면 캡처 없이는 볼 수 없다 → OWNER_VERIFICATION_PENDING. 과거 C2 FAIL과 C3 소유자 스크린숏 증거는 그대로 둔다.
+
+**자동 M3(X1, 생성 원본 otf-A b30bf06e…·otf-B bd700bea…).**
+- 구성: 14 s·420프레임.
+  - 아래 레이어: A 0–119, B 120–209, A 210–329, B 330–419.
+  - 위 레이어: 35%(672×378, x 1224–1895·y 24–401)로 B 30–119, A 150–269, B 300–389.
+  - 자막: 90–209.
+  - 오디오: 두 레이어 모두.
+- writer 경로로 `T252-M3.mp4`(cd9997fe…)를 내보냈다. colr 1/1/1.
+- 독립 기대표와 비교:
+  - 아래·위 레이어 원본 ID·프레임은 420프레임 모두 일치(위 레이어가 없는 구간에는 겹침 코드 0).
+  - 자막은 프레임 90–209에 연속으로 있다. 실제 출력에 자막이 들어 있음을 확인했다(같은 구성의 자막 없는 세션 참조와 비교).
+  - 첫 프레임은 A#0, 마지막 프레임은 B#89이고 평균 Y 90(검정 아님).
+  - 레이어 배경 색은 원본 디코드와 같다(A 63/121/160, B 88/112/104).
+  - 겹침 가장자리: x 1223/1224, y 23/24·401/402, x 1895/1896에서 바로 끊기고 어두운 테두리가 없다. 처음 잰 왼쪽 바깥 열 값은 아래 레이어 내용이 섞인 것이었고, 내용이 없는 행에서 다시 재서 확인했다.
+  - 오디오 길이 14.0 s는 영상과 같다. 클릭 시작점 34/34가 오차 0 표본으로 일치했다.
+  - 정확한 Preview 탭(45·160·419)이 인코딩 전 화소와 비트 단위로 같다. 디코드 대 인코딩 전 평균 |dY| 0.18–0.19.
+- 서로 다른 두 인코더(writer 대 세션 참조) 사이의 자막 밖 표본 최대 |dY| 110은 RECORD이며, 색이 크게 바뀌는 경계에서 생긴다.
+- 화면 표시 수준의 Preview 동등성은 주장하지 않는다.
+
+**G4 강화 강제(설계·합성 검증, 운영 runner 미적용).**
+- 감사 결과:
+  - 현재 runner는 0.5 s 표본 조기 중지(컴파일러 1280 MiB, 트리 2.7 GiB, 예측 1536 MiB, 압력, 약 10 s마다 저장공간 39.25 GiB)만 한다.
+  - README의 hard 값(2 GiB·3 GiB·40 GiB)은 따로 판정하지 않는다.
+  - 중지는 swift-test에 SIGINT만 보내고, 단계 상승·자식 소멸 확인이 없다. swift-test를 못 찾으면 신호를 보내지 않는다.
+  - 프로세스 계보는 ppid 기준이라 부모가 바뀐 프로세스를 놓친다.
+- 원형 `g4watch2.py`:
+  - 자기 프로세스 그룹에서 실행하고, 그룹·ppid 두 기준으로 구성원을 센다.
+  - 표본마다 조기·hard를 따로 판정한다(프로세스별·합계·저장공간 증가).
+  - INT → TERM → KILL 단계 상승과 소멸 확인을 하고, 선택적으로 RLIMIT_FSIZE를 건다.
+- 줄인 한도로 한 합성 시험(실측 표본 간격 약 0.14 s):
+
+| 시험 | 결과 |
+| --- | --- |
+| 프로세스별 | 조기 96 MiB → 126 MiB에서 중지. hard만 128 MiB → 174 MiB에서 중지 |
+| 합계 트리 3개 | 200 MiB → 220 MiB |
+| 부모가 바뀐 손자(같은 그룹) | 감지·종료 |
+| 300 MiB 급증 | 314 MiB에서 중지 |
+| SIGINT·SIGTERM 무시 | 2.2 s 뒤 SIGKILL. 그동안 304 MiB까지 증가 |
+| 저장공간 hard 32 MiB | 32 MiB에서 중지 |
+
+- 모든 시험에서 종료까지 약 0.11 s(KILL 제외)였고, 남은 프로세스는 0이었다.
+- 커널이 강제하는 것은 RLIMIT_FSIZE뿐이다(파일 하나 정확히 8 MiB, EFBIG). 메모리 rlimit(AS·DATA·RSS)은 설정도 강제도 되지 않았다.
+- 원형 결함 2건을 기록했다. v1은 종료한 자식을 회수하지 않아 계속 돌았고 시험 프로세스를 직접 종료했다(v2로 교정). 감시 폴더가 없으면 관측 손실로 멈춘다.
+- **결론: 표본 뒤 감지·종료이며 엄격한 hard 상한이 아니다.** 초과량은 표본 간격 동안의 증가량에 종료 지연을 더한 값이다.
+- 제안(미승인, 소유자 결정):
+  - (a) 운영 runner에 hard 판정을 추가한다.
+  - (b) 그룹 기준 구성원 판정과 소멸 확인을 넣는다.
+  - (c) hard를 넘으면 즉시 SIGKILL을 보낸다.
+  - (d) 표본 간격을 약 0.1–0.15 s로 줄인다.
+  - (e) 진짜 저장공간 hard 상한이 필요하면 할당량이 있는 전용 APFS 볼륨을 쓴다(관리자 작업·인프라 변경).
+- 운영 guard 값과 구현은 바꾸지 않았다.
+
+**`ColorPrimaries#2` 새 관측(RECORD).**
+- X2(AppKit 창과 AVPlayerLayer가 같은 항목을 보이는 시험 프로세스)에서 탭 4/4에 `ColorPrimaries#2`가 나타났다. 코드 포인트는 2(H.273 "unspecified")이고, CGColorSpace는 CoreMedia709 그대로다.
+- 프레임 0 화소 해시(SD601 b57be520…, SD709 395151c3…)는 표기가 `ITU_R_709_2`였던 E4 탭과 같다.
+- 표시 계층이 붙은 프로세스 상태에 따라 달라지는 표기라는 분류를 지지하며, 화소 영향은 없다. 기제는 UNCONFIRMED이다.
+
+**USD576 제한 조사(RECORD).**
+- 기존 E4 덤프에서 홀수 열 가장자리(285)를 봤다.
+  - 합성기·Preview·writer: 285열이 68로 정확하다.
+  - 세션 Export: 285열만 모든 행에서 55–58이다. 55 = 0.75·68 + 0.25·16이다. 284열은 영향이 거의 없고(17), 색차는 128로 같다.
+- 해석(가설): AVAssetExportSession 처리 중 2화소 쌍의 홀수 화소에 짝수 이웃이 1/4 섞인다. 짝수 열 가장자리 fixture는 영향이 없다.
+- 기제는 UNCONFIRMED이다. 렌더링 정책·허용 오차는 바꾸지 않았다.
+
+### 0.81 Task 252 — Export 안전·색·성능 검증 (2026-12-09)
+
+미커밋, 기준 `f48df85`(Task 251 커밋 B). 무인 실행 승인. **제품 소스 변경 없음**: 새 시험 전용 파일 `Task252ValidationTests.swift` 하나만 추가했고, 후보는 여전히 C3다. 관문은 모두 그대로다(P1 CONDITIONALLY_ACCEPTED_TECHNICAL, P2 INCOMPLETE, P3 NOT_STARTED, L4 MEASURED_RECORD, 성능 수락 PENDING, CIContext NON_SHARED, Preview correction ACCEPTANCE_PENDING, blackout 원인 UNCONFIRMED, D2 OPEN, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED, 형식 12).
+
+**빌드·실행 이력:** guarded Engine 세션 4회로 빌드 예산(계획 2 + 교정 2)을 모두 썼다.
+- E1·E2: 시험 파일 컴파일 오류로 시험 실행 없이 멈췄다.
+- E3: 6개 중 G·H가 하네스 결함으로 실패했다. 실행 뒤 검토에서 디코드 도우미 결함(`outputSettings: nil`이 압축 샘플을 돌려줌)을 찾았다. 그래서 E3의 A 기준 비교와 C Split 반복은 0프레임 비교였고 **증거에서 제외(VACUOUS)**했다.
+- E4: 6/6 통과. guard 중지는 없었다(최대 컴파일러 681 MiB, 트리 780 MiB, 231초).
+- C3 앱 색 자체 검사 재실행 1회(빌드 없음): 203/203.
+- 이전 회귀(EditFix·LaneZoom·Transform·계약·Engine Export 묶음)는 의존 변경이 없어 다시 돌리지 않았다.
+
+**결론(사실과 범위):**
+
+| 항목 | 상태 | 근거 |
+| --- | --- | --- |
+| Export 취소·실패·임시 파일·대상 보호(세션·writer) | AUTOMATICALLY_VERIFIED | 18/18 기대 결과, 대상 없음 18/18, 임시 폴더 정리 12/12, 반복 중단 뒤 정상 Export 120/120 프레임 동일, 확인 없는 기존 대상·원본 대상 거부, 원본 해시 불변 |
+| 합성기 요청 장부·해제 | AUTOMATICALLY_VERIFIED | Reader 3회·Player 3회(겹치는 seek 40회로 렌더 중 cancelAll 강제): 미완료 요청 0, 합성기·normalizer·CIContext 해제 |
+| A7 드문 취소 | 부분 실행(강제, 블랙박스) | 장부 내부 진단 미사용. provablyEntered·재진입 경로를 개별 관측하지 않아 닫지 않는다 |
+| E2 Split 대조 | 재현 안 됨 | 같은 계획 6회 + Split 2회, 모두 120프레임 동일. 과거 E2 FAIL은 중간 구현(Task 251 impl b)의 기록으로 보존한다 |
+| E2 컷 프레임 0 | 재현 안 됨 | Preview 탐침 5회 모두 실패 0, 프레임 0 = id5A#15. 과거 실패는 PreviewProbe가 구조용 composition을 쓰던 시기의 불일치였다. A-010(기본 경로)은 별개로 OPEN |
+| ColorPrimaries#2 | RECORD(비결정적 진단 표기) | Engine 탭 0/48(세 탭 형식, 반복, 역순 모두 `ITU_R_709_2` 코드 1 + CoreMedia709 공간), C3 앱 재실행 0/8(이전 4/8). 화소·합성기 출력·Export 태그는 영향 없음. 정책 위반 아님. 프레임워크 기제는 미확인 |
+| 독립 색 충실도 | RECORD | gen251 독립 기준. 원본 디코드 0.00, 중립 0.00(SD709F 1.00), 색 패치는 모든 단계(합성기·Preview 탭·두 Export)에서 1.961 모델에 가장 가깝다: SMPTE-C 0.55, EBU 0.43, 709 원본 0.45–0.47, SD709F 1.08. 중복 변환 없음, 색 경계 폭 유지 |
+| 가장자리 | RECORD | 7개 fixture는 바깥 열·행이 안쪽과 같다. USD576(그림 가장자리가 홀수 열 285): 합성기·writer 68, 세션 Export 디코드 55(1열). 세션 인코더의 경계 연화로 기록했고 합성기 결함 아님 |
+| 성능·메모리 | RECORD | 아래 |
+| 해상도 범위 | RECORD | 제품은 FHD 전용이고 1920×1080 밖은 기본 합성기로 대체되지만 현재 제품에서는 도달할 수 없다. 4K Core Image 단독 탐침 렌더 중앙값 2.15 ms |
+| G4 guard 불일치 | 확인(읽기 전용) | README의 hard 중지(2 GiB·3 GiB·40 GiB)를 따로 강제하는 장치가 없고, 0.5초 표본 조기 중지만 있다. guard는 바꾸지 않았다 |
+
+**성능(같은 계획·같은 하네스, 렌더링 composition만 다름, RECORD):**
+- 오프라인 전체 읽기: 단일 레이어는 제품이 1.8–1.9배 느리다(120프레임 0.10초 대 0.055초). 레이어 3개(자막 포함 여부 무관)와 확대+겹침에서는 제품이 0.36–0.53배로 더 빠르다.
+- Export 벽시계 시간은 모든 경우 0.02초 이내로 같다(인코더가 병목).
+- 합성기 렌더 평균은 프레임당 0.97–1.70 ms다.
+- seek 중앙값은 제품 4.7–12.2 ms, 기본 5.5–15.1 ms다.
+- 최대 footprint는 390 MiB 이하이고, 6회 반복 Export·취소에서 단조 증가가 없다.
+- 이전의 1.3–3.1배는 단일 원본 오프라인 읽기 비율이다(기본 경로가 거의 그대로 통과시키기 때문).
+- 실시간 재생 중 늦은·버린 프레임은 NOT_RUN이고, GPU는 측정하지 않았다.
+
+**D2 근거(D2 OPEN):**
+- 전달 함수 가정은 원색 변환이 있는 원본(SMPTE-C·EBU)의 색 패치에만 영향을 준다(모델 간 최대 9.75 코드). 중립과 709 원본에는 영향이 없다.
+- 구현된 Apple 영상 관례(CoreMedia709/HDTV ≈1.961)는 측정값과 맞고, 시스템 표시(AVPlayerLayer·QuickTime)와도 맞는다.
+- 후보 A(현행 유지)·B(BT.709 역 OETF)·C(BT.1886 2.4)·D(2.2)의 결정 표는 Task 252 보고에 있다.
+- **제안:** A를 정책으로 확정하되 "공식 BT.709 OETF가 아님"을 명시한다. 소유자 결정 대기.
+
+**P1 성능 수락 기준(제안, 미승인):**
+1. FHD 레이어 3개 이하에서 합성기 렌더 평균 ≤ 4 ms/프레임, p95 ≤ 8 ms.
+2. 같은 계획의 Export 벽시계 시간 ≤ 기본 경로 × 1.10.
+3. 정지 상태 seek → 새 버퍼 p95 ≤ 50 ms.
+4. 6회 Export·취소 반복 뒤 footprint 증가 ≤ 50 MiB.
+5. 소유자 긴 영상 1× 재생에서 늦은 프레임 측정(별도 계측 필요).
+
+**소유자 수동(준비 완료, NOT_RUN):** M1 표기 없는 SD Preview·두 Export, M2 SD601·SD709 외장→내장→외장, M3 실제 영상 두 개+작은 겹침+자막(10–15초). 안내와 격리 사본은 `Results/ExportValidation-T252-M/`에 있다.
+
+증거: `Results/ExportValidation-T252-ER/NOTE-T252-results.txt`(시도 기록 `NOTE-T252-attempts.txt`, 분석 `analyze252.py`·`fidelity-E4.json`), 세션 `ExportValidation-T252-E1…E4`, 앱 `ExportValidation-T252-R/color-t252a`.
+
 ### 0.80 Task 251 — 제품 합성기 연결, Preview 표시 밝기 진단(S1)과 렌더 색 공간 첨부 교정(S2) (2026-12-09)
 
 미커밋, 기준 `ae3491a`. 상태 구분: 진단 성공(S1)·자동 검증 통과(C3)는 기록됐고, **교정 후보 C3의 소유자 Preview 수락은 대기**다. D2 OPEN, 관문(P2·E4-d·R-51/D-052·공개 Spectrum Export) 불변.
