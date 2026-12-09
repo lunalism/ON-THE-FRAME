@@ -296,12 +296,16 @@ final class SharedFramePreviewTests: XCTestCase {
             XCTAssertEqual(CVPixelBufferGetWidth(frame), 1920); XCTAssertEqual(CVPixelBufferGetHeight(frame), 1080)
             XCTAssertTrue(visible(frame) == visible(direct), "P1 frame \(k) must equal the canonical normalizer render byte for byte")
         }
+        // Task 258 (owner approval E, D-081): the task 158 "P1 = DEBUG S1" equality encoded the default Core Image edge (D-064 defect) and is
+        // replaced by the equality above (P1 = canonical render with the product edge rule) and the S1 check below. P1 = ProductFrameCompositor
+        // is verified on planner-built plans in Task258Tests (P1/P2): this hand-built fixture has no rendering composition, so its
+        // renderingVideoComposition is the built-in compositor (the first Task 258 amendment compared against it: HARNESS_FAILURE, G1).
         #if DEBUG
-        // Historical DEBUG S1 compositor (task 129–155 baseline, unchanged) on the same plan.
+        // Historical DEBUG S1 compositor (task 129–155 baseline, unchanged) on the same plan: still equal to its own default-edge canonical render.
         let debugPlan = try await p.replacingVideoCompositionWithSourceNormalizer()
         let s1 = try await readFrames(debugPlan.composition, debugPlan.videoComposition, frames: ks)
         for k in ks.sorted() {
-            XCTAssertTrue(visible(try XCTUnwrap(p1[k])) == visible(try XCTUnwrap(s1[k])), "P1 frame \(k) must equal the DEBUG S1 compositor")
+            XCTAssertTrue(T161Diag.planeBytes(try XCTUnwrap(s1[k])) == (try XCTUnwrap(Self.defaultEdgeDirect[k])), "DEBUG S1 frame \(k) must equal the default-edge canonical normalizer render")
             t162["s1Out_frame\(k)"] = T161Diag.orNA(s1[k].map { T161Diag.planeBytes($0).map { T161Diag.sha($0) } })
         }
         #endif
@@ -329,6 +333,8 @@ final class SharedFramePreviewTests: XCTestCase {
         return out
     }
 
+    /// Task 258: the default-edge direct render per frame (the DEBUG S1 compositor's own canonical reference).
+    nonisolated(unsafe) static var defaultEdgeDirect: [Int: [[UInt8]]] = [:]
     struct DecodedSource {
         let pts: CMTime
         let planes: [[UInt8]]             // snapshot taken immediately, before the next copyNextSampleBuffer
@@ -354,7 +360,10 @@ final class SharedFramePreviewTests: XCTestCase {
             let t = CMSampleBufferGetPresentationTimeStamp(sb), k = Int((t.seconds * 30).rounded())
             guard ks.contains(k), let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
             let planes = T161Diag.planeBytes(pb)
-            let (direct, _) = try n.render(layers: [NormalizerLayer(pixelBuffer: pb, declaration: .bt709, transform: Self.fit, opacity: 1)])
+            // Task 258 (owner approval E, D-081): the canonical direct render uses the product edge rule that P1 now shares with Export.
+            let (direct, _) = try n.render(layers: [NormalizerLayer(pixelBuffer: pb, declaration: .bt709, transform: Self.fit, opacity: 1, fullRectangleEdges: true)])
+            let (directDefaultEdges, _) = try n.render(layers: [NormalizerLayer(pixelBuffer: pb, declaration: .bt709, transform: Self.fit, opacity: 1)])
+            Self.defaultEdgeDirect[k] = T161Diag.planeBytes(directDefaultEdges)
             var rec = T161Diag.describe(pb)
             rec["alwaysCopiesSampleData"] = copies
             rec["pts"] = "\(t.value)/\(t.timescale)"

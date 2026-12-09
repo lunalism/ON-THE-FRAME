@@ -65,7 +65,8 @@ struct NormalizerLayer {
     /// (`clampedToExtent`) before the transform and the result is cropped to the transformed rectangle snapped with the pixel-centre rule
     /// (left/top = floor(e + 0.5), right/bottom = ceil(e − 0.5)) — the `fullRectangle` rule of the experimental compositor. The transform,
     /// sample positions and near edges are unchanged and nothing is drawn outside the rectangle. Axis-aligned transforms only; any other
-    /// transform keeps the default Core Image edge. false (default) = the earlier behaviour (P1, DEBUG paths unchanged).
+    /// transform keeps the default Core Image edge. false (default) = the earlier behaviour (DEBUG S1/experimental paths unchanged).
+    /// Task 258: the P1 shared Preview compositor also uses true (Preview/Export edge parity).
     var fullRectangleEdges = false
 }
 

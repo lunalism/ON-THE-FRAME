@@ -952,7 +952,9 @@ final class SharedFramePreviewCompositor: NSObject, AVVideoCompositing, @uncheck
                   CVPixelBufferGetPixelFormatType(src) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange else {
                 return .failure(.render("source buffer does not match its track declaration (track \(l.trackID))"))
             }
-            layers.append(NormalizerLayer(pixelBuffer: src, declaration: l.declaration, transform: l.transform, opacity: 1))
+            // Task 258 (owner approval 2026-12-10, E): the product edge rule (task 251 `fullRectangleEdges`, D-064) so P1 Preview frames
+            // equal the Export compositor's frames at transformed-layer boundaries; P1 eligibility and everything else are unchanged.
+            layers.append(NormalizerLayer(pixelBuffer: src, declaration: l.declaration, transform: l.transform, opacity: 1, fullRectangleEdges: true))
         }
         do {
             if normalizer == nil {

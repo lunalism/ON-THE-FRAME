@@ -286,6 +286,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Self.rejectResultFolder(.init(reason: "conflicting document folder \(urls.map(\.path)) besides \(arg.path)"))
             return
         }
+        if args.contains("-OTFT258"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 258: app Spectrum Export perf / D-080 memory / seek / owner project (DEBUG)
+            Task { await T258SelfTest.run(folder: folder) }
+            return
+        }
         if args.contains("-OTFT255Switch"), let folder = urls.first(where: { $0.hasDirectoryPath }) {   // task 255: project-switch Preview release (DEBUG)
             Task { await T255SelfTest.runSwitch(folder: folder) }
             return

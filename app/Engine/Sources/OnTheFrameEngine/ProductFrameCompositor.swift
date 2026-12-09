@@ -58,7 +58,11 @@ final class ProductFrameCompositor: NSObject, AVVideoCompositing, @unchecked Sen
         var beforeDeliver: ((ProductFrameCompositor, AVAsynchronousVideoCompositionRequest) -> Void)?
         var terminal: ((AVAsynchronousVideoCompositionRequest, String) -> Void)?
         var renderNanos: ((UInt64) -> Void)?
-        var isActive: Bool { admitted != nil || beforeRender != nil || beforeDeliver != nil || terminal != nil }
+        /// Task 258 fault injection (DEBUG/test only): `withhold` true = the request is admitted to the ledger but never rendered or
+        /// delivered (a missing compositor response; only cancellation can retire it). `injectFailure` true = render returns a failure.
+        var withhold: ((AVAsynchronousVideoCompositionRequest) -> Bool)?
+        var injectFailure: ((AVAsynchronousVideoCompositionRequest) -> Bool)?
+        var isActive: Bool { admitted != nil || beforeRender != nil || beforeDeliver != nil || terminal != nil || withhold != nil || injectFailure != nil }
     }
     nonisolated(unsafe) static var testHooks = TestHooks()
     private let ledger = SharedFrameRequestLedger<AVAsynchronousVideoCompositionRequest>(
@@ -94,9 +98,11 @@ final class ProductFrameCompositor: NSObject, AVVideoCompositing, @unchecked Sen
     private func startRequestInstrumented(_ request: AVAsynchronousVideoCompositionRequest) {
         let admitted = ledger.admit(request)
         Self.testHooks.admitted?(request, admitted.id)
+        if Self.testHooks.withhold?(request) == true { return }
         queue.async { [self] in
             ledger.process(admitted.id, captured: admitted.generation, render: { r in
                 Self.testHooks.beforeRender?(self, r)
+                if Self.testHooks.injectFailure?(r) == true { return self.fail("test-injected render failure") }
                 return self.compose(r)
             }, deliver: { o, r in
                 Self.testHooks.beforeDeliver?(self, r)
