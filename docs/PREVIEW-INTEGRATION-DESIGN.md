@@ -4034,6 +4034,32 @@ task 218 전에 꼭 필요하지는 않다. 다만 P3 전에는 필요하고, ta
 - D-020 불변, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED
 - 알려진 화소·색 실패 4개, A7, A14, 수명 주기 감사 의무, 과거 회귀 판정을 보존한다.
 
+### 0.88 Task 257 — Spectrum Export 최적화 빌드 처리 속도·계측 부담·P3 SD709 차이 진단 (2026-12-09–10)
+
+*범위.* Task 256 checkpoint(`7199dfe`·`d242018`, 게시) 뒤 미커밋 작업. 제품 소스 변경 없음(`8df556b..HEAD` 제품 경로 diff 0줄). 측정은 작업 전용 SwiftPM 하네스(app/Engine 경로 의존, `-c debug -Xswiftc -O`)로 했다. 실행 시 DEBUG=true·debug assert 꺼짐을 확인했다. 배포용 Release 앱이 아니다. 빌드는 계획 2·교정 2(모두 하네스 전용, G4 v3 중지 없음)로 예산을 모두 썼고 앱 빌드는 0이다.
+
+*처리 속도(D-078, 실시간 배수 = 출력 길이 ÷ 전체 Export 벽시계).* FHD 30 fps, w1 영상+Spectrum, w2 3레이어+Spectrum, w3 3레이어+Spectrum+자막. 10초 7.14–8.55×, 60초 8.56–8.92×, 300초 8.15–8.81×, Task 256 S6 4초 fixture 5.52–7.32×. 모든 작업이 최소·권장·목표(≥ 3.0×)를 넘었다. 출력 디코드 프레임 수는 모두 정확하다. DEBUG `-Onone`(Task 256)은 약 0.15×였다.
+
+*원인.* Task 256의 footprint 170.5 ms·pixelCount 31.9 ms/프레임은 최적화되지 않은 스칼라 Swift 반복의 비용이다. `-O`에서는 각각 1.4–1.9 ms·0.20–0.27 ms다. 두 단계는 진단이 아닌 제품 작업이다(4:2:0 premultiplied 발자국, 메모리 예산 승인). 계측(`SpectrumExportProfiler`)은 프레임당 약 0.3 µs이고, 진단 켬·끔 차이는 실행 간 변동 안이다. 목표를 이미 충족하므로 제품 코드 최적화는 하지 않았다.
+
+*D-067(Spectrum, -O).*
+- render 평균 1.03–1.79 ms, p95 1.36–2.39 ms(기준 안). 최대 이상값 75.7 ms(w3 300초)는 RECORD.
+- 정지 탐색 p95 9.4/24.6/25.5 ms(기준 안).
+- Export 비율 NOT_VERIFIED(같은 작업의 native 경로 없음).
+- 메모리: 차가운 기준선 6주기 증가 114.2 MiB(첫 사용 준비 45.5 → 152.6 MiB), 주기 1–5는 +7.4 MiB. 따뜻한 기준선 측정은 아래 정지로 완료되지 않았다. 기준선 정의는 소유자 결정이다.
+
+*Export 정지 관찰(INCONCLUSIVE).* 따뜻한 기준선 6주기 측정의 주기 4에서 writer pump(`SubtitleExport.swift` `videoStep`의 `copyNextSampleBuffer`)가 무기한 대기했다. 합성기 렌더 스레드는 없었다. 세션 600초 SIGINT로 끝나지 않아 소유 프로세스를 SIGTERM으로 종료했다(sample·lsof 증거 보존). 재현 시도 270주기(훅 없음 120, 요청 장부 훅 150, 취소 50–1100 ms)에서는 정지 0이다.
+
+소스 검토 가설(미입증): 프레임·작업 시한이 깨우는 `videoStep`은 막힌 같은 직렬 큐에 들어간다. `reader.cancelReading()`은 continuation이 끝난 뒤에만 호출된다. 따라서 표본을 돌려주지 않는 reader는 30초·3600초 시한으로 묶이지 않는다. E4-d 재검토 근거로 남긴다.
+
+*P3 SD709 차이.* P1 공유 합성기와 Export 제품 합성기를 같은 계획의 프레임 0·15·29에서 비교했다. 프레임마다 7196바이트가 다르다(최대 25, 바이트당 평균 0.032). 첫 차이는 확대 영상 경계(행 0, x239–244)에 있다. 같은 제품 합성기의 정지 Player 출력은 reader와 0바이트 차이다(프레임 0의 ±1 59바이트는 RECORD).
+
+P3 ON의 dY 25는 실제 합성기 차이다. 위치는 경계에서 관찰됐다. P1이 Task 251 확대 가장자리 교정을 갖지 않는다는 설명은 일치하지만 입증되지 않았다(전체 공간 분포 미기록). SD601은 P1 부적격(P1 경로 미사용)이다. 따라서 공식 P3 수락은 계속 선언하지 않는다.
+
+*소유자 화면 확인.* 최종 후보는 T255-C1 Debug 앱이다(제품 소스가 HEAD와 같고, Task 257에서 제품 변경 없음, 서명·해시 확인). 공개 UI에 Spectrum Export가 없으므로 Spectrum Export 비교는 하네스 `project` 명령으로 소유자가 저장한 프로젝트를 내보낸다. 이 후보의 Spectrum Export 경로는 최적화 빌드가 아니다(DEBUG `-Onone` 앱). 최적화 앱 후보 빌드는 소유자 결정이다. 실제 화면 수락은 대기다.
+
+*관문 불변.* D2 POLICY_APPROVED, P1 CONDITIONALLY_ACCEPTED_TECHNICAL, P2 D-077, P3 공식 수락 미선언, L4 MEASURED_RECORD, 전체 성능 PENDING, CIContext NON_SHARED, E4-d NO-GO, public Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED, 형식 12.
+
 ### 0.87 Task 256 — 저장공간 정리 실행·P2 판정 행렬·EditFix 재실행·P3 선행 조건 판단 (2026-12-09)
 
 소유자 승인(2026-12-09).
