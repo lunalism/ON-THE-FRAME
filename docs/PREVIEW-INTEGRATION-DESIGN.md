@@ -4034,6 +4034,30 @@ task 218 전에 꼭 필요하지는 않다. 다만 P3 전에는 필요하고, ta
 - D-020 불변, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED
 - 알려진 화소·색 실패 4개, A7, A14, 수명 주기 감사 의무, 과거 회귀 판정을 보존한다.
 
+### 0.91 Task 260 — 자막 Export 단계 시한·Export 활동 assertion·저장공간 조사 (2026-12-10)
+
+*상태: 구현·자동 검증, 2026-12-10 소유자 승인으로 게시(소유자 수동 수락은 요청하지 않음).* 기준 `16d9763`. 바뀐 파일: `ExportActivity.swift`(새), `ExportService.swift`, `SubtitleExport.swift`, `T258SelfTest.swift`(DEBUG 기록), `Task260Tests.swift`(새).
+
+*D-086 단계 시한.*
+- 값: 30초(`SubtitleExport.ordinaryStageDeadline`). Spectrum 경로에는 제품 기본값이 없고 `stepTimeout`은 호출자 값이다. 기존 호출자가 모두 30초를 쓰므로 그 값을 재사용했다(불일치 기록, 새 길이 아님). `jobTimeout`은 일반 Export에 쓰지 않는다.
+- 진행의 정의: 영상 큐의 원본 프레임 읽기(`copyNextSampleBuffer`)가 돌아오는 것. 시한은 개별 영상 프레임 읽기 하나에만 걸리고 돌아올 때마다 다시 시작한다. 전체 Export 시간이나 모든 파이프라인 단계를 제한하지 않으며, 전체 경과 시간은 비교하지 않는다.
+- 만료: `pump.fail` → `wakeAfterFailure` → r3 `abortCompositor`(세션 소유, 한 번). 사용자 취소·대상 보호·재시도는 그대로다. 막힌 읽기에 `cancelReading`을 부르지 않는다(r1/r2 철회 유지).
+- 범위 밖: 렌더 중(r3는 기다린다), writer 역압, 오디오 읽기, 마무리, 디코더·프레임워크 정지, 자막 없는 `AVAssetExportSession` 경로.
+
+*D-087 활동.* `ExportService.exportPrepared`에서 사전 거절 뒤 `ProcessInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep)`를 잡고 `defer`로 모든 종료 경로에서 끝낸다(객체 해제 때도 한 번만). Export마다 객체가 따로라 겹친 Export가 서로의 보호를 끝내지 않는다. 시스템 잠자기 방지 비트를 뺐고 지속 설정은 없다. API 의미는 Xcode SDK `NSProcessInfo.h`로 확인했다(Apple 웹 문서는 도구에서 열리지 않았음).
+
+*자동 검증.*
+- Engine E1(계획 빌드 1): Task260Tests C0·D1·D2 통과, A1·A2 실패(해제 뒤 객체 해제를 중복 해제로 센 계수 결함, 시험이 Export가 끝난 뒤 표본을 잰 시각 결함). 실패를 보존했다.
+- Engine E2(교정 1/2): Task260Tests+Task259Tests 12/12. C0 통제 시계: 3시간 분량 324001프레임이 계속 진행하면 오류 없음, 정확히 30초는 만료 안 함·30.05초는 만료(논리 시험, 실제 3시간 Export 아님). D1 제품 30초: 30.12초 실패, 임시 파일 제거, 출력 없음. D2: 시한 실패 때 기존 대상 보존, 1.5초 지연·진행 중 작업 완료, 실패, 막힌 읽기 중 취소(0.021초 뒤 종료), 재시도 동일, 원본 불변, 중복 0·미완료 0. A1·A2: 성공·취소·실패·사전 거절·겹침에서 획득 = 해제, 종료 뒤 0.
+- 회귀 G1 74(6 skip) 실패 0, G2 18/18, G3 30/30, G4 18/18(재컴파일 0).
+- 앱 T260-B1(`2a454c28…`, `-O`, `-Onone` 0, entitlements·bundle ID는 T259-B1과 같음): r3 7/7, 활동 획득 7 = 해제 7.
+- 60초 2회, 실행 조건별 관찰(배수, w1/w2/w3): 활성화 실행 8.70·8.92/8.11·8.40/8.32·8.40, `open -g -j` 실행 8.71·8.90/8.32·8.24/8.45·8.53, 활동을 끈 `open -g -j` 대조 8.69·8.80/8.27·8.29/8.18·8.18. `-NSAppSleepDisabled`는 쓰지 않았다. 앞 화면·숨긴 창 상태가 유지되지 않았으므로 통제된 전경·배경 비교가 아니다.
+- 인과 한계: runningboard가 대조 세션까지 모든 세션에서 App Nap `active:N`을 기록했다. D-087 활동 수명은 검증됐지만 성능 효과는 INCONCLUSIVE이고(App Nap 재현 측정은 유예, checkpoint 선행 조건 아님), Task 259의 느려짐과 App Nap의 연관도 관찰로 남는다. 전경 세션도 대부분 다른 앱이 맨 앞에 있었고, `-j` 세션의 창은 숨겨진 상태로 남지 않았다.
+
+*D-088.* 읽기 전용 후보 TSV(`Results/ExportSafety-T260-ER/inventory/retirement-candidates-T260.tsv`): 165개 3.59 GiB(앱 빌드 캐시 1.90, Engine 시험 빌드 산출물 1.65, 세션 컴파일러 캐시 0.04 GiB, 그중 manifest 의존 33개). 디렉터리 digest v1은 `inv260.py`에 정의했다. 조사는 정리 승인이 아니며 정리는 승인되지 않았다.
+
+*소유자 수동 수락.* 요청하지 않았다(보이는 동작 변화 없음). 관문 불변: E4-d NO-GO, 공개 Spectrum Export BLOCKED, P3 D-082.
+
 ### 0.90 Task 259 — r3 Export 정지 완화·G1 정정 실행·최적화 앱 재확인 (2026-12-10)
 
 *범위.* Task 258 checkpoint(`4a96979`·`e630ced`, 게시) 뒤 미커밋 작업. 빌드: 계획 2(Engine 시험 E1, 최적화 앱 T259-B1) 사용, 교정 2 남음. G4 v3·0.5초 감시, 중지 없음.
