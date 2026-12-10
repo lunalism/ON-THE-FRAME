@@ -456,6 +456,22 @@ final class SharedFrameRequestLedger<Request: AnyObject>: @unchecked Sendable {
     /// Admission: registration and generation capture are one atomic step relative to `cancelAll`.
     func admit(_ request: Request) -> (id: ID, generation: Int) {
         condition.lock(); defer { condition.unlock() }
+        return admitLocked(request)
+    }
+
+    /// Task 259 r3 (owner approval 2026-12-10): once `close()` has run, admission is refused (nil) atomically with respect to `close()`
+    /// and `cancelAll`, so a request either is in the ledger before the closing `cancelAll` takes its snapshot, or is never admitted.
+    /// Used only by `ProductFrameCompositor` (Export abort); `admit` and the P1 Preview compositor are unchanged.
+    func admitIfOpen(_ request: Request) -> (id: ID, generation: Int)? {
+        condition.lock(); defer { condition.unlock() }
+        return closed ? nil : admitLocked(request)
+    }
+    /// Task 259 r3: no further admission. Idempotent. Does not finish anything by itself (the caller runs `cancelAll` afterwards).
+    func close() { condition.lock(); closed = true; condition.unlock() }
+    var isClosed: Bool { condition.lock(); defer { condition.unlock() }; return closed }
+    private var closed = false
+
+    private func admitLocked(_ request: Request) -> (id: ID, generation: Int) {
         nextID &+= 1
         entries[nextID] = Entry(request: request, state: .pending)
         #if DEBUG

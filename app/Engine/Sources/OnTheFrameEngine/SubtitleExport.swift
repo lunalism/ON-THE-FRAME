@@ -64,7 +64,10 @@ enum SubtitleExporter {
         let videoQueue = DispatchQueue(label: "dev.ontheframe.subtitle-export.video")
         let audioQueue = DispatchQueue(label: "dev.ontheframe.subtitle-export.audio")
         let started = ProcessInfo.processInfo.systemUptime
-        let io = IO(reader: reader, vOut: vOut, vIn: vIn, adaptor: adaptor, aOut: aOut, aIn: aIn)
+        // Task 259 r3: this reader output's own compositor instance, read once here (no concurrent AVFoundation access later).
+        let compositor = vOut.customVideoCompositor as? ProductFrameCompositor
+        if compositor == nil { log.error("subtitle export: rendering composition has no ProductFrameCompositor; terminal abort unavailable") }
+        let io = IO(reader: reader, vOut: vOut, vIn: vIn, adaptor: adaptor, aOut: aOut, aIn: aIn, compositor: compositor)
         let watcher = Task {   // 진행률: 쓴 프레임 수 / 전체 × 0.99(줄어들지 않게)
             var last = -1
             while !Task.isCancelled {
@@ -76,6 +79,8 @@ enum SubtitleExporter {
                     pump.checkFrameDeadline(spectrum.stepTimeout)
                     if pump.error != nil { pump.wakeAfterFailure() }
                 }
+                // Task 259 r3: any terminal error (cancellation, deadline, injected or pump failure) aborts this export's compositor requests once.
+                if pump.error != nil { pump.abortCompositor(io) }
                 if pump.finished { break }
                 try? await Task.sleep(nanoseconds: 50_000_000)
             }
@@ -97,7 +102,7 @@ enum SubtitleExporter {
                 }
                 group.notify(queue: DispatchQueue(label: "dev.ontheframe.subtitle-export.done")) { cont.resume() }
             }
-        } onCancel: { pump.cancel(); if spectrum != nil { pump.wakeAfterFailure() } }
+        } onCancel: { pump.cancel(); pump.abortCompositor(io); if spectrum != nil { pump.wakeAfterFailure() } }
         pump.markFinished()
         pump.videoWake = nil; pump.audioWake = nil
         watcher.cancel(); _ = await watcher.value
@@ -167,6 +172,7 @@ enum SubtitleExporter {
     struct IO: @unchecked Sendable {
         let reader: AVAssetReader, vOut: AVAssetReaderVideoCompositionOutput, vIn: AVAssetWriterInput, adaptor: AVAssetWriterInputPixelBufferAdaptor
         let aOut: AVAssetReaderAudioMixOutput?, aIn: AVAssetWriterInput?
+        var compositor: ProductFrameCompositor? = nil   // Task 259 r3: owned by vOut; nil = no abort (other compositors, test pumps)
     }
 
     /// 쓰기 상태(잠금으로 보호). 영상 단계는 영상 큐에서만, 소리 단계는 소리 큐에서만 부른다.
@@ -186,6 +192,9 @@ enum SubtitleExporter {
         func cancel() { fail(CancellationError()) }
 
         private func nextSample(_ io: IO) -> (CMTime, CVPixelBuffer)? {
+            // Task 259 r3: a read is part of the frame step; the Spectrum frame deadline (existing stepTimeout) also covers it (checkFrameDeadline).
+            lock.withLock { readingSince = ProcessInfo.processInfo.systemUptime }
+            defer { lock.withLock { readingSince = nil } }
             while let sb = io.vOut.copyNextSampleBuffer() {
                 guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
                 readerSamples += 1
@@ -198,6 +207,9 @@ enum SubtitleExporter {
         var videoWake: (() -> Void)? { get { lock.withLock { _videoWake } } set { lock.withLock { _videoWake = newValue } } }
         var audioWake: (() -> Void)? { get { lock.withLock { _audioWake } } set { lock.withLock { _audioWake = newValue } } }
         private var waitingSince: Double?
+        private var readingSince: Double?     // Task 259 r3: set while the video queue is inside copyNextSampleBuffer
+        private var abortRequested = false
+        private let abortQueue = DispatchQueue(label: "dev.ontheframe.subtitle-export.abort")   // one per export (one Pump per encode)
         private var preparing = false, prepared = false
         private var spectrumFootprints: [SubtitleFootprint] = []   // 아래에서 위 차례(자막보다 아래)
         private var prepareTask: Task<Void, Never>?
@@ -206,12 +218,29 @@ enum SubtitleExporter {
         #endif
         func checkFrameDeadline(_ seconds: Double) {
             lock.withLock {
-                if let start = waitingSince, ProcessInfo.processInfo.systemUptime - start > seconds, _error == nil {
+                let now = ProcessInfo.processInfo.systemUptime
+                if let start = waitingSince, now - start > seconds, _error == nil {
                     _error = ExportFailure.export("Internal spectrum frame deadline exceeded.")
+                }
+                if let start = readingSince, now - start > seconds, _error == nil {
+                    _error = ExportFailure.export("Internal spectrum frame deadline exceeded while reading a source frame.")
                 }
             }
         }
         func wakeAfterFailure() { videoWake?(); audioWake?() }
+        /// Task 259 r3 (owner approval 2026-12-10): after a terminal error exists, finish this export's outstanding compositor requests once,
+        /// on this export's own serial queue (never on the cancelling thread or the pump queues: `abortOutstandingRequests` waits for a render
+        /// that is executing). A video step blocked in copyNextSampleBuffer on an unanswered request then returns, observes the error and
+        /// finishes; reader/writer teardown stays where it was (after the pump ended, on the encode task). No-op without an error.
+        func abortCompositor(_ io: IO) {
+            let reason: String? = lock.withLock {
+                guard let e = _error, !abortRequested else { return nil }
+                abortRequested = true; return "\(e)"
+            }
+            guard let reason, let c = io.compositor else { return }
+            abortQueue.async { c.abortOutstandingRequests(reason: reason) }
+        }
+        var compositorAbortRequested: Bool { lock.withLock { abortRequested } }
         func videoStep(_ io: IO, _ footprints: FootprintWindow, _ spectrum: (any ExportFrameOverlay)?, _ queue: DispatchQueue, done: @escaping @Sendable () -> Void) {
             func finish() { if !videoDone { videoDone = true; io.vIn.markAsFinished(); done() } }
             #if DEBUG
@@ -261,6 +290,8 @@ enum SubtitleExporter {
                 #if DEBUG
                 profiler?.record(.sourceFrame, since: sourceStart)
                 #endif
+                // Task 259 r3: a read that returned because the export was aborted (terminal error) must not write another frame.
+                if error != nil { finish(); return }
                 if strictFrameGrid && CMTimeCompare(currentTime,t) != 0 {
                     fail(ExportFailure.export("이미지 합성 프레임 PTS가 다릅니다(\(k)).")); finish(); return
                 }

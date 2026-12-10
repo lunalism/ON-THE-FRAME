@@ -6,7 +6,7 @@ import Darwin
 
 /// Task 258 (owner approval 2026-12-10, G/E/F): application-level DEBUG measurements and the owner verification project.
 /// Launch: `open -n -a OnTheFrame.app <folder> --args -OTFT258 [-OTFProductionPreviewP1] -OTFLayoutSuite <suite>` (DEBUG only, explicit argument).
-/// The job is `<folder>/job-t258.json`: {"mode": "perf"|"memory"|"seek"|"owner", "label": …, "durations": [10, 60], "runs": 3, "workloads": ["w1","w2","w3"]}.
+/// The job is `<folder>/job-t258.json`: {"mode": "perf"|"memory"|"seek"|"owner"|"r3" (Task 259), "label": …, "durations": [10, 60], "runs": 3, "workloads": ["w1","w2","w3"]}.
 /// Sources (read only, copies): `<folder>/sources/v<s>.mp4`, `a<s>.wav` (Task 257 generated fixtures). Exports use the existing DEBUG-only
 /// internal entry `ExportService.exportSpectrumTimeline` (product compositor + writer overlay); public Spectrum Export stays blocked.
 /// Results: `<folder>/results-t258.jsonl`, outputs under `<folder>/out/<label>/` (never overwritten). The app quits when done, except "owner".
@@ -36,6 +36,7 @@ enum T258SelfTest {
             case "memory": try await memory(label: label)
             case "seek": try await seek(label: label)
             case "owner": try await owner(label: label); return
+            case "r3": try await r3(label: label)
             default: record(folder, "error", ["reason": "unknown mode \(mode)"])
             }
         } catch { record(folder, "error", ["error": "\(error)"]) }
@@ -246,6 +247,78 @@ enum T258SelfTest {
     /// 12 s: V1 = v10 [0, 300) full frame; V2 = v10 scaled 0.45 at (−480, −220) [0, 300) (transformed-layer edges); audio a10 at frame 60
     /// (silence before 2.0 s; the file's own silence 9.5–10.0 s falls at 11.5–12.0 s); Spectrum over the whole timeline from that audio;
     /// subtitle "T258 자막" frames 120..<180 (4.0–6.0 s).
+    // MARK: r3 (Task 259, owner approval 2026-12-10): the r3 stall mitigation in the actual optimized app (DEBUG fault hooks)
+
+    /// Spectrum (w1, 10 s) and ordinary subtitle exports: a withheld compositor request (never answered) followed by cancellation, a Spectrum
+    /// frame deadline during the blocked read (2 s), and a normal export after each; request accounting through the hooks. Bounded waits.
+    static func r3(label: String) async throws {
+        let (v, tone) = try await sources(10)
+        let (_, t) = try workload("w1", v, tone)
+        let media = Dictionary([v, tone].map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let sub = UUID()
+        let ts = try Timeline().registering(v).inserting(media: v.id).addingLane(.subtitle, name: "자막", id: sub, outward: true)
+            .addingSubtitle(lane: sub, at: 30, length: 60, text: "T259 r3 자막")
+        let plan = try await CompositionPlanner.plan(ts, media: [v.id: v])
+        final class Acct: @unchecked Sendable {
+            let l = NSLock(); var admitted = 0; var terms: [String: Int] = [:]; var outstanding = Set<ObjectIdentifier>(); var dup = 0; var blockedSeen = false
+            func reset() { l.lock(); admitted = 0; terms = [:]; outstanding = []; dup = 0; blockedSeen = false; l.unlock() }
+            var snap: [String: Any] { l.lock(); defer { l.unlock() }; return ["admitted": admitted, "terminals": terms, "outstanding": outstanding.count, "duplicates": dup] }
+            var blocked: Bool { l.lock(); defer { l.unlock() }; return blockedSeen }
+        }
+        let acct = Acct()
+        func hooks(withhold: Int?) {
+            var h = ProductFrameCompositor.TestHooks()
+            h.admitted = { r, _ in acct.l.lock(); acct.admitted += 1; acct.outstanding.insert(ObjectIdentifier(r))
+                if let w = withhold, Int((r.compositionTime.seconds * 30).rounded()) == w { acct.blockedSeen = true }; acct.l.unlock() }
+            h.terminal = { r, k in acct.l.lock(); acct.terms[k, default: 0] += 1
+                if k != "refusedAfterAbort", acct.outstanding.remove(ObjectIdentifier(r)) == nil { acct.dup += 1 }; acct.l.unlock() }
+            if let w = withhold { h.withhold = { Int(($0.compositionTime.seconds * 30).rounded()) == w } }
+            ProductFrameCompositor.testHooks = h
+        }
+        /// Runs `op`; when `cancelOnBlock`, cancels 300 ms after the withheld request was admitted. Waits at most 60 s.
+        func bounded(_ name: String, cancelOnBlock: Bool, _ op: @escaping @Sendable () async -> ExportOutcome) async -> [String: Any] {
+            final class R: @unchecked Sendable { let l = NSLock(); var o: ExportOutcome? }
+            let r = R(), t0 = Date()
+            let task = Task { let o = await op(); r.l.withLock { r.o = o } }
+            var cancelAt: Date?
+            if cancelOnBlock {
+                while !acct.blocked && Date().timeIntervalSince(t0) < 30 { try? await Task.sleep(nanoseconds: 10_000_000) }
+                try? await Task.sleep(nanoseconds: 300_000_000); cancelAt = Date(); task.cancel()
+            }
+            func done() -> ExportOutcome? { r.l.lock(); defer { r.l.unlock() }; return r.o }
+            while done() == nil && Date().timeIntervalSince(t0) < 60 { try? await Task.sleep(nanoseconds: 20_000_000) }
+            try? await Task.sleep(nanoseconds: 500_000_000)   // settle: late terminals still counted
+            var row: [String: Any] = ["case": name, "outcome": done().map { "\($0)" } ?? "HUNG", "seconds": Date().timeIntervalSince(t0), "acct": acct.snap]
+            if let c = cancelAt { row["terminalAfterCancelSeconds"] = Date().timeIntervalSince(c) - 0.5 }
+            return row
+        }
+        var rows: [[String: Any]] = []
+        let deadline = SpectrumTimelineExportLimits(stepTimeout: 2, jobTimeout: 300, frameMemoryBudgetBytes: 128 << 20)
+        for (name, withhold, cancel, lim) in [("spectrum-normal", nil, false, limits), ("spectrum-withhold-cancel", 40, true, limits),
+                                              ("spectrum-withhold-deadline", 40, false, deadline), ("spectrum-after", nil, false, limits)] as [(String, Int?, Bool, SpectrumTimelineExportLimits)] {
+            acct.reset(); hooks(withhold: withhold)
+            let out = try fresh("\(label)/\(name).mp4")
+            var row = await bounded(name, cancelOnBlock: cancel) {
+                await ExportService.exportSpectrumTimeline(t, media: media, enabled: true, to: .fromSavePanel(out), limits: lim)
+            }
+            row["frames"] = ((try? await frameCount(out)) ?? (-1, -1)).0
+            row["outputPresent"] = FileManager.default.fileExists(atPath: out.path)
+            rows.append(row)
+        }
+        for (name, withhold, cancel) in [("ordinary-normal", nil, false), ("ordinary-withhold-cancel", 40, true), ("ordinary-after", nil, false)] as [(String, Int?, Bool)] {
+            acct.reset(); hooks(withhold: withhold)
+            let out = try fresh("\(label)/\(name).mp4")
+            var row = await bounded(name, cancelOnBlock: cancel) {
+                await ExportService.export(plan, to: .fromSavePanel(out), sources: [v], progress: { _ in })
+            }
+            row["frames"] = ((try? await frameCount(out)) ?? (-1, -1)).0
+            row["outputPresent"] = FileManager.default.fileExists(atPath: out.path)
+            rows.append(row)
+        }
+        ProductFrameCompositor.testHooks = .init()
+        record(folder, "r3.app", ["label": label, "rows": rows, "expectedFrames": t.durationFrames])
+    }
+
     static func owner(label: String) async throws {
         let s = ProjectStore.shared
         let (v, tone) = try await sources(10)

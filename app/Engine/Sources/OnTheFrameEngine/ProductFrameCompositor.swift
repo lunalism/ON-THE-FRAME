@@ -79,7 +79,7 @@ final class ProductFrameCompositor: NSObject, AVVideoCompositing, @unchecked Sen
         #if DEBUG
         if Self.testHooks.isActive { startRequestInstrumented(request); return }
         #endif
-        let admitted = ledger.admit(request)
+        guard let admitted = ledger.admitIfOpen(request) else { refuse(request); return }
         queue.async { [self] in
             ledger.process(admitted.id, captured: admitted.generation, render: { self.compose($0) },
                            deliver: { SharedFrameRequestLifecycle.deliver($0, to: $1) })
@@ -93,10 +93,38 @@ final class ProductFrameCompositor: NSObject, AVVideoCompositing, @unchecked Sen
         ledger.cancelAll { $0.finishCancelledRequest() }
     }
 
+    /// Task 259 r3 (owner approval 2026-12-10): the Export that owns this compositor instance (one per reader output) reached a terminal
+    /// error (cancellation, deadline or failure). Closes admission, then finishes every admitted request that is not being rendered with a
+    /// render error through the existing ledger (`cancelAll`: generation bump, each request finished exactly once, late renders discarded by
+    /// the generation check). A request that is being rendered is NOT finished here: `cancelAll` waits until its render returns and the
+    /// rendering path delivers it. Requests that arrive after the close are refused with the same error. A reader whose video
+    /// composition request fails stops producing samples, so a `copyNextSampleBuffer` blocked on an unanswered request returns nil.
+    /// No AVAssetReader call is made here (the withdrawn Task 258 r1/r2 called `cancelReading` concurrently and crashed once).
+    /// Blocks the calling thread while a render is executing: call it on a dedicated queue owned by the Export, never on the pump queues.
+    /// Idempotent. Limits: a render that never returns keeps this call waiting; a stall below the compositor (decoder) is not affected.
+    func abortOutstandingRequests(reason: String) {
+        ledger.close()
+        let error = SharedFramePreviewError.render("export aborted: \(reason)")
+        #if DEBUG
+        if let t = Self.testHooks.terminal { ledger.cancelAll { t($0, "abortedByExport"); $0.finish(with: error) }; return }
+        #endif
+        ledger.cancelAll { $0.finish(with: error) }
+    }
+    /// Task 259 r3: a request that arrived after `abortOutstandingRequests` (never admitted) is finished with an error, once, on `queue`.
+    private func refuse(_ request: AVAsynchronousVideoCompositionRequest) {
+        queue.async {
+            #if DEBUG
+            Self.testHooks.terminal?(request, "refusedAfterAbort")
+            #endif
+            request.finish(with: SharedFramePreviewError.render("export aborted: request after abort"))
+        }
+    }
+    var isAborted: Bool { ledger.isClosed }
+
     #if DEBUG
     /// Task 252 A7: the same admission / render / delivery path with observation points (test hooks only).
     private func startRequestInstrumented(_ request: AVAsynchronousVideoCompositionRequest) {
-        let admitted = ledger.admit(request)
+        guard let admitted = ledger.admitIfOpen(request) else { refuse(request); return }
         Self.testHooks.admitted?(request, admitted.id)
         if Self.testHooks.withhold?(request) == true { return }
         queue.async { [self] in
