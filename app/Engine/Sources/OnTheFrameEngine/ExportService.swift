@@ -237,6 +237,10 @@ public enum ExportService {
         if let bad = Self.unrenderableSubtitle(p) {
             return .failed(.export("자막을 그릴 수 없어 내보내지 않았습니다(\(bad.start)프레임에서 시작하는 자막). 글을 줄이거나 글자 크기를 줄인 뒤 다시 내보내세요."))
         }
+        // D-087 (task 260): the export executes from here on; one activity for this export, ended exactly once on every return path below
+        // (declared before the temporary directory's defer, so it also covers the temporary-file cleanup).
+        let activity = ExportActivity.begin()
+        defer { activity.end() }
         let tempDir: URL
         do {
             tempDir = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: d.url, create: true)

@@ -27,8 +27,12 @@ enum T258SelfTest {
         Self.folder = folder
         let job = (try? JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("job-t258.json")))) as? [String: Any] ?? [:]
         let mode = job["mode"] as? String ?? "", label = job["label"] as? String ?? "t258"
+        // Task 260 (D-087 evaluation): the product export activity is on unless the DEBUG-only control argument is given.
+        ExportActivity.debugDisabled = ProcessInfo.processInfo.arguments.contains("-OTFDisableExportActivity")
         record(folder, "start", ["mode": mode, "label": label, "pid": Int(getpid()), "footprintMiB": footprintMiB(),
-                                 "args": ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " ")])
+                                 "args": ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "),
+                                 "exportActivity": ExportActivity.debugDisabled ? "disabled(-OTFDisableExportActivity)" : "product(userInitiatedAllowingIdleSystemSleep)",
+                                 "exportActivityOptionsRaw": ExportActivity.options.rawValue, "appActiveAtStart": NSApp.isActive, "appHiddenAtStart": NSApp.isHidden])
         do {
             switch mode {
             case "perf":
@@ -40,7 +44,8 @@ enum T258SelfTest {
             default: record(folder, "error", ["reason": "unknown mode \(mode)"])
             }
         } catch { record(folder, "error", ["error": "\(error)"]) }
-        record(folder, "done", ["mode": mode, "label": label, "footprintMiB": footprintMiB()])
+        record(folder, "done", ["mode": mode, "label": label, "footprintMiB": footprintMiB(), "exportActivity": ExportActivity.snapshot.summary,
+                                "appActiveAtEnd": NSApp.isActive, "appHiddenAtEnd": NSApp.isHidden])
         NSApp.terminate(nil)
     }
 
@@ -161,7 +166,8 @@ enum T258SelfTest {
                 let seconds = Double(t.durationFrames) / 30
                 record(folder, "perf.case", ["label": label, "case": name, "seconds": seconds, "expectedFrames": t.durationFrames, "wallSeconds": walls,
                                              "throughputX": walls.map { seconds / $0 }, "decodedFrames": frames, "outcomes": outcomes, "peakFootprintMiB": peaks,
-                                             "renderMs": render, "profiles": profiles])
+                                             "renderMs": render, "profiles": profiles, "exportActivityAfterCase": ExportActivity.snapshot.summary,
+                                             "appActive": NSApp.isActive, "appHidden": NSApp.isHidden, "occlusionVisible": NSApp.occlusionState.contains(.visible)])
             }
         }
     }

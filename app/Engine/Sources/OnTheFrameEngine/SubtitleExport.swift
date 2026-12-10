@@ -29,6 +29,30 @@ enum SubtitleExporter {
 
     struct Injected: Error {}
 
+    /// D-086 (owner policy approval 2026-12-10, implemented in Task 260): the stage deadline of ordinary subtitle Export, in seconds.
+    /// It is the existing Spectrum Export stage (per-frame step) deadline value: every existing Spectrum Export caller passes
+    /// `stepTimeout: 30` (Task 257/258 harness `T258SelfTest.limits`, `SpectrumParitySelfTest`, `FullPreviewParitySelfTest`), which is also
+    /// the upper bound `SpectrumExportControls` accepts (0.1...30). No new duration is introduced. Spectrum Export keeps the value its
+    /// caller supplies (`ExportFrameOverlay.stepTimeout`).
+    /// Meaning (same as the Spectrum stage deadline): progress = a source-frame read (`copyNextSampleBuffer` on the video queue) returning.
+    /// The deadline is measured from the start of each read and cleared when that read returns, so it resets at every frame; the total
+    /// elapsed time of the export is never compared with anything (ordinary Export has no whole-job deadline, unlike the caller-supplied
+    /// Spectrum `jobTimeout`). Expiry sets the pump's terminal error and goes through the existing r3 path (`abortCompositor`, D-084).
+    /// Not covered: a render that is executing (r3 waits for it), writer back-pressure, audio reads, writer finalization, decoder or
+    /// framework-level stalls, and the subtitle-free `AVAssetExportSession` path.
+    static let ordinaryStageDeadline: Double = 30
+    #if DEBUG
+    /// Engine-test override of `ordinaryStageDeadline` (so most deadline cases do not wait 30 s). nil = the product value.
+    nonisolated(unsafe) static var testOrdinaryStageDeadline: Double?
+    #endif
+    static var effectiveOrdinaryStageDeadline: Double {
+        #if DEBUG
+        return testOrdinaryStageDeadline ?? ordinaryStageDeadline
+        #else
+        return ordinaryStageDeadline
+        #endif
+    }
+
     /// 쓰기. 취소는 작업(Task) 취소, 결과는 성공 또는 오류(CancellationError·Injected·그 밖)다. tempFile만 만든다.
     static func encode(_ p: PlannedComposition, to tempFile: URL, failAfterFraction: Double?, progress: @escaping @Sendable (Double) async -> Void, strictFrameGrid: Bool = false, spectrum: (any ExportFrameOverlay)? = nil) async throws {
         let n = p.durationFrames
@@ -64,6 +88,7 @@ enum SubtitleExporter {
         let videoQueue = DispatchQueue(label: "dev.ontheframe.subtitle-export.video")
         let audioQueue = DispatchQueue(label: "dev.ontheframe.subtitle-export.audio")
         let started = ProcessInfo.processInfo.systemUptime
+        let stageDeadline = spectrum?.stepTimeout ?? effectiveOrdinaryStageDeadline   // D-086: ordinary Export uses the existing Spectrum stage value
         // Task 259 r3: this reader output's own compositor instance, read once here (no concurrent AVFoundation access later).
         let compositor = vOut.customVideoCompositor as? ProductFrameCompositor
         if compositor == nil { log.error("subtitle export: rendering composition has no ProductFrameCompositor; terminal abort unavailable") }
@@ -74,11 +99,11 @@ enum SubtitleExporter {
                 let k = pump.written
                 if k != last { last = k; await progress(Double(k) / Double(max(1, n)) * ExportService.encodingProgressCap) }
                 if let f = failAfterFraction, Double(k) / Double(max(1, n)) >= f { pump.fail(Injected()) }
-                if let spectrum {
-                    if ProcessInfo.processInfo.systemUptime - started > spectrum.jobTimeout { pump.fail(ExportFailure.export("Internal spectrum job deadline exceeded.")) }
-                    pump.checkFrameDeadline(spectrum.stepTimeout)
-                    if pump.error != nil { pump.wakeAfterFailure() }
+                if let spectrum, ProcessInfo.processInfo.systemUptime - started > spectrum.jobTimeout {   // caller-supplied Spectrum job deadline only
+                    pump.fail(ExportFailure.export("Internal spectrum job deadline exceeded."))
                 }
+                pump.checkFrameDeadline(stageDeadline, spectrum: spectrum != nil)   // D-086: both paths (stage deadline, never total elapsed time)
+                if pump.error != nil { pump.wakeAfterFailure() }
                 // Task 259 r3: any terminal error (cancellation, deadline, injected or pump failure) aborts this export's compositor requests once.
                 if pump.error != nil { pump.abortCompositor(io) }
                 if pump.finished { break }
@@ -183,7 +208,11 @@ enum SubtitleExporter {
         private var _error: Error?, _written = 0, _finished = false
         var readerSamples = 0
         private var k = 0, current: CVPixelBuffer?, currentTime = CMTime.invalid, next: (CMTime, CVPixelBuffer)?, primed = false, videoDone = false, audioDone = false
-        init(n: Int, strictFrameGrid: Bool = false) { self.n = n; self.strictFrameGrid = strictFrameGrid }
+        /// Monotonic seconds for the stage deadline (systemUptime; a controlled clock in tests).
+        let clock: @Sendable () -> Double
+        init(n: Int, strictFrameGrid: Bool = false, clock: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+            self.n = n; self.strictFrameGrid = strictFrameGrid; self.clock = clock
+        }
         var error: Error? { lock.lock(); defer { lock.unlock() }; return _error }
         var written: Int { lock.lock(); defer { lock.unlock() }; return _written }
         var finished: Bool { lock.lock(); defer { lock.unlock() }; return _finished }
@@ -193,8 +222,8 @@ enum SubtitleExporter {
 
         private func nextSample(_ io: IO) -> (CMTime, CVPixelBuffer)? {
             // Task 259 r3: a read is part of the frame step; the Spectrum frame deadline (existing stepTimeout) also covers it (checkFrameDeadline).
-            lock.withLock { readingSince = ProcessInfo.processInfo.systemUptime }
-            defer { lock.withLock { readingSince = nil } }
+            beginRead()
+            defer { endRead() }
             while let sb = io.vOut.copyNextSampleBuffer() {
                 guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
                 readerSamples += 1
@@ -216,14 +245,22 @@ enum SubtitleExporter {
         #if DEBUG
         private var writerNotReadySince: UInt64?   // 단계 시간 집계용(영상 큐에서만 쓴다)
         #endif
-        func checkFrameDeadline(_ seconds: Double) {
+        /// A source-frame read starts / returned (D-086 progress points; the stage deadline is measured per read).
+        func beginRead() { lock.withLock { readingSince = clock() } }
+        func endRead() { lock.withLock { readingSince = nil; _completedReads += 1 } }
+        private var _completedReads = 0
+        var completedReads: Int { lock.withLock { _completedReads } }
+        /// Stage deadline check (watcher, every 50 ms). Only an outstanding Spectrum preparation or an outstanding source read is timed;
+        /// a read that returned clears its timer. Spectrum messages are unchanged; ordinary Export (D-086) reports its own message.
+        func checkFrameDeadline(_ seconds: Double, spectrum: Bool = true) {
             lock.withLock {
-                let now = ProcessInfo.processInfo.systemUptime
+                let now = clock()
                 if let start = waitingSince, now - start > seconds, _error == nil {
                     _error = ExportFailure.export("Internal spectrum frame deadline exceeded.")
                 }
                 if let start = readingSince, now - start > seconds, _error == nil {
-                    _error = ExportFailure.export("Internal spectrum frame deadline exceeded while reading a source frame.")
+                    _error = ExportFailure.export(spectrum ? "Internal spectrum frame deadline exceeded while reading a source frame."
+                                                           : "Export stage deadline exceeded while reading a source frame.")
                 }
             }
         }
@@ -258,7 +295,7 @@ enum SubtitleExporter {
                 if k >= n { finish(); return }
                 if let spectrum, !prepared {
                     preparing = true
-                    lock.withLock { waitingSince = ProcessInfo.processInfo.systemUptime }
+                    lock.withLock { waitingSince = clock() }
                     let frame = k
                     #if DEBUG
                     let asked = SpectrumExportProfiler.now()
