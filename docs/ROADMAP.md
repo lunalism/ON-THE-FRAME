@@ -707,6 +707,13 @@ native finish 정지 시 job/temp/scope/slot도 계속 대기하므로 hard time
 - ✅ **task 254 편집기 닫기 Preview 정리(D-071)와 검증 준비(2026-12-09, 소유자 수락, 검증 범위 안):** D-071 구현·자동 검증, 프로젝트 전환 뒤 이전 항목 유지 RECORD, R-51 Q1–Q6 통제 범위 통과, Q7·P3 제안, 정리 후보 제안. 관문 불변. [설계 §0.85](PREVIEW-INTEGRATION-DESIGN.md#085-task-254--편집기-닫기-preview-정리d-071r-51-q1q6-적용저장공간-정리-제안g4-앱-세션-검토-2026-12-09)
 - ✅ **task 255 최종 준비와 Spectrum 통합 준비(2026-12-09, 소유자 수락, 검증 범위 안; 마무리 결정 D-073–D-076):** 프로젝트 전환 유지 원인 = 하네스 참조(제품 결함 미확인), A14 writer 격자 현재 소스 자동 검증, Q7 단계 측정 NOT_RUN(제품의 `cICP` P3 PNG 거부 RECORD), G4 직접 실행 sandbox로 차단, P2/P3/Spectrum 의존 분류와 P3 실행 제안. 관문 불변. [설계 §0.86](PREVIEW-INTEGRATION-DESIGN.md#086-task-255--프로젝트-전환-preview-유지-원인a14-writer-현재-소스-실행q7-정지-이미지g4-직접-실행p3spectrum-의존-분류-2026-12-09)
 - ✅ **task 257 Spectrum Export 처리 속도(2026-12-09–10, 소유자 수락, 하네스 측정 범위; 결정 D-079·D-080):** 최적화 하네스 측정에서 모든 작업이 D-078 목표(≥ 3.0×)를 넘었다(최소 5.5×). 제품 코드 변경 없음. Export pump 정지 1회 INCONCLUSIVE. P3 SD709 차이는 합성기 경계 차이로 확인했고 P3 공식 수락은 미선언. 관문 불변. [설계 §0.88](PREVIEW-INTEGRATION-DESIGN.md#088-task-257--spectrum-export-최적화-빌드-처리-속도계측-부담p3-sd709-차이-진단-2026-12-0910)
+- ✅ **task 259 Export 신뢰성 마무리(2026-12-10, 소유자 수락·게시, 검증 범위 안; 결정 D-084–D-088):**
+  - r3 Export 정지 완화: Engine 7/7(사례 1–12, 경쟁 24회 중복 0), 앱 r3 7/7. 렌더 중 정지·디코더 정지·`AVAssetExportSession` 경로는 범위 밖. 과거 H8은 INCONCLUSIVE.
+  - G1 정정 단정 첫 실행 통과, G2 18/18, G3 30/30, G4 18/18.
+  - 최적화 앱 T259-B1: 7.91–8.91×(60초 1차 w3는 App Nap으로 INCONCLUSIVE), D-080 −133.0 MiB 충족. 앱 P3 영향 회귀는 잠금 해제 뒤 12세션 230/230 통과(switch는 기존처럼 240초 상한 종료).
+  - 수락 범위는 D-085. 렌더 중·디코더 수준 정지는 미해결, parity ON은 `legacyIneligible` 경로.
+  - 승인된 향후 정책(미구현): D-086 자막 Export 단계 시한, D-087 Export 범위 활동 assertion, D-088 읽기 전용 저장공간 조사 → task 260.
+  - 관문 불변. [설계 §0.90](PREVIEW-INTEGRATION-DESIGN.md#090-task-259--r3-export-정지-완화g1-정정-실행최적화-앱-재확인-2026-12-10)
 - ✅ **task 258 Export 신뢰성·Preview/Export parity(2026-12-10, 소유자 수락, 검증 범위 안; 결정 D-081–D-083):**
   - P1 경계를 제품 합성기와 맞췄다(0바이트).
   - P3 한정 기술 수락(D-082).

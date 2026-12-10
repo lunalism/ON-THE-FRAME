@@ -4034,6 +4034,34 @@ task 218 전에 꼭 필요하지는 않다. 다만 P3 전에는 필요하고, ta
 - D-020 불변, E4-d NO-GO, 공개 Spectrum Export BLOCKED, R-51/D-052 UNFULFILLED
 - 알려진 화소·색 실패 4개, A7, A14, 수명 주기 감사 의무, 과거 회귀 판정을 보존한다.
 
+### 0.90 Task 259 — r3 Export 정지 완화·G1 정정 실행·최적화 앱 재확인 (2026-12-10)
+
+*범위.* Task 258 checkpoint(`4a96979`·`e630ced`, 게시) 뒤 미커밋 작업. 빌드: 계획 2(Engine 시험 E1, 최적화 앱 T259-B1) 사용, 교정 2 남음. G4 v3·0.5초 감시, 중지 없음.
+
+*과거 사건·검증된 기제·전달 범위·한계를 구분한다.*
+- 과거 사건(Task 257 H8): **INCONCLUSIVE 유지.** 아래 합성 재현은 그 원인을 증명하지 않는다.
+- 검증된 기제(Task 258 합성 재현): 응답하지 않은 합성기 요청이 `copyNextSampleBuffer`를 막아, 같은 직렬 큐 뒤의 취소·시한 처리가 실행되지 못한다.
+- r3 구현([D-084](DECISIONS.md)): `SharedFrameRequestLedger`에 `admitIfOpen`·`close`를 더했다(기존 `admit`과 P1 Preview 경로는 그대로). `ProductFrameCompositor.abortOutstandingRequests`가 ledger를 닫고 렌더 전 요청을 기존 실패 경로로 한 번 끝낸다. 렌더 중 요청은 기다리고, 닫힌 뒤 요청은 거절한다. `SubtitleExporter.Pump`는 세션 전용 큐에서 한 번만 abort를 부른다. 감시자는 오류가 생기면, `onCancel`은 취소 때 부른다. Spectrum Export의 원본 읽기에 기존 단계 시한을 적용한다. 오류 뒤 쓰기는 없다.
+- Engine 검증(E1, 첫 시도 7/7): 정상 2.44초 60프레임, 지연 응답 완료, 무응답 → 시한 실패 4.22초(abortedByExport 1, 대상 파일 보호, 임시 제거), reader 실패, 막힌 읽기 중 취소(취소 뒤 0.021초에 종료), 렌더 중 시한·취소(렌더가 끝난 뒤 0.04초에 종료), 일반 자막 Export(막힌 채 5초 넘게 진행 → 취소 뒤 0.02초), 독립 Export 동시 실행 격리(B는 단독 실행과 같은 60프레임), 경쟁 24회(요청 701 = 종료 701, 중복 0, 미완료 0), 복구 뒤 성공, 원본 불변. 모든 행에서 합성기 해제 확인.
+- 한계: 렌더 중 멈춘 요청은 abort가 기다린다. 디코더·프레임워크 수준 정지는 다루지 않는다. 자막 없는 `AVAssetExportSession` 경로는 대상이 아니다. 자막 Export에는 시한이 없어 취소로만 끝난다(새 시한은 제안만). R5의 A 종료 시각은 기록 시점 측정이라 실제 지연이 아니다(하네스 한계).
+
+*G1 정정 실행.* Task 258에서 타입 검사만 한 `SharedFramePreviewTests` 정정 단정이 처음 실행돼 통과했다(G1 74개, 건너뜀 6, 실패 0). Task 258 G1 HARNESS_FAILURE는 보존한다. 회귀(E1 재사용, 컴파일 0): G2 18/18, G3 30/30, G4(자막 Export·A7·A14·T252 수명 주기) 18/18.
+
+*최적화 DEBUG 앱 T259-B1*(`7f4b845b…`, 모든 Engine·앱 컴파일 `-O`+`DEBUG`, `-Onone` 0, entitlements는 T258-B1과 같음, 컴파일러 최대 881 MiB):
+- r3 앱 확인 7/7: Spectrum·자막 Export 각각 정상 300프레임, 무응답 + 취소(취소 뒤 0.04·0.06초 종료, 출력 없음), Spectrum 무응답 + 시한 실패, 복구 뒤 성공. 중복 0, 미완료 0.
+- 처리 속도(D-078): 10초 7.91–8.54×, 60초 8.59–8.91×. 60초 1차의 w3(0.90·0.47×)는 측정 앱이 비초점 상태에서 App Nap에 들어갔다는 runningboard 기록과 시각이 맞아 INCONCLUSIVE(환경)로 분류했다. 프로세스 한정 실행 인수 `-NSAppSleepDisabled YES`로 다시 잰 2차는 세 작업 모두 8.77–8.91×다. 제품 Export 코드에는 활동 assertion이 없다(제안 대상).
+- D-067: render 평균 1.00–1.77 ms, p95 1.21–2.20 ms, seek p95 9.4·24.4·26.6 ms. D-080 메모리(2차): 차가운 52.9, 따뜻한 기준 241.4, 초기화 188.4, 6주기 뒤 108.4 MiB, 유지 증가 −133.0 MiB(충족). 1차 −114.0 MiB도 보존한다.
+- 앱 P3 영향 회귀(parity·preview·endframe·speclife·life·switch): 첫 시도는 콘솔 잠김으로 시작하지 않았다(시도 소모 없음, 기록 보존). 잠금 해제 뒤 같은 T259-B1(`7f4b845b…`)로 실행해 12세션 230개 검사 모두 통과했다. OFF·ON: parity 55/55·55/55, preview 5/5·5/5, endframe 1/1·1/1, speclife 25/25·25/25, life 11/11·11/11, switch 15/15·18/18. ON의 선택 경로는 preview·endframe `sharedFrameP1`, parity·life `legacyIneligible`, speclife 오디오 전용(`hasVideo=false`), switch 두 경로로 T256/T258과 같다. switch 두 세션은 기존 시험과 같이 240초 세션 상한에서 끝났고 결과 파일은 완전하다. 원본 불변, 크래시 0, 남은 프로세스 0. 각 세션의 key·active 상태는 이 suite가 따로 기록하지 않는다. 합계 OFF 112/112, ON 118/118. parity ON은 `legacyIneligible`이라 새 `sharedFrameP1` Spectrum parity 범위가 아니다. 10세션은 앱이 스스로 끝났고 switch 2세션은 하네스 SIGTERM으로 끝났다(정상 자체 종료로 보지 않는다).
+
+*저장공간 대조.* 25.95 GiB는 DerivedData+Results만 잰 값이고, 정본 `otf_managed_kib`는 저장소 안 빌드 폴더(약 3.51 GiB)를 더한다(범위 차이 CONFIRMED). 28.23 GiB를 낸 명령은 남아 있지 않다(UNCONFIRMED).
+
+*수락과 향후 정책(2026-12-10 소유자 승인).* [D-085](DECISIONS.md): 위 검증 범위 안 한정 수락. 모든 Export 정지가 해결됐다는 뜻이 아니다. 아래 셋은 **POLICY_APPROVED**이며 구현·검증되지 않았다(Task 260).
+- D-086 일반 자막 Export 단계 시한: 기존 Spectrum 단계 시한 정책을 그대로 적용한다. 진행 없는 단계만 끝내고, 새 시한 길이를 만들지 않으며, 진행 중인 긴 Export를 거절하지 않는다. r3 소유권·취소 계약을 유지한다.
+- D-087 Export 범위 App Nap 활동 assertion: 실제 Export 동안만 `ProcessInfo` 활동 assertion을 잡는다. 검증 의무: Export 중 획득, 성공·취소·실패 뒤 해제, 겹치는 작업, 종료 뒤 잔존 없음, 전경·배경 성능 비교, Export 밖 전원 관리 유지. App Nap 영구 해제·시스템 잠자기 설정 변경·지속 설정 없음. Task 259의 App Nap 연관은 관찰이다.
+- D-088 저장공간: D-059 정리 후보 읽기 전용 조사(삭제·이동 승인 없음). 정본 측정 `otf_managed_kib`, 현재 32.00 GiB.
+
+*관문 불변.* E4-d NO-GO, 공개 Spectrum Export BLOCKED, P3는 D-082 범위 유지.
+
 ### 0.89 Task 258 — Export 정지 진단·P1 경계 정렬·P3 한정 수락·최적화 DEBUG 앱 실측 (2026-12-10)
 
 *범위.* Task 257 checkpoint(`727cacc`, 게시, D-079·D-080) 뒤 미커밋 작업. 빌드: 계획 2(Engine 시험 R1B, 최적화 앱 T258-B1), 교정 2(R2C, G1). 모두 G4 v3·0.5초 감시 아래 실행했고 중지는 없었다. 예산을 모두 썼다.

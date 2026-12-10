@@ -62,6 +62,8 @@ SPECTRUM-ZERO-01C에서 검증한 절차는 당시 전용 내부 APFS 빌드 위
 
 **최적화 DEBUG 앱 후보(task 258, 2026-12-10).** 실제 앱 성능 측정용 후보는 기존 guarded 앱 빌드 명령에 `SWIFT_OPTIMIZATION_LEVEL=-O`만 명령행으로 더해 만든다. 프로젝트의 Debug 설정(`-Onone`)과 배포 설정은 바꾸지 않는다. 빌드 로그에서 OnTheFrameEngine·OnTheFrame 컴파일마다 `-O`·`DEBUG`가 함께 있는지 확인한다. 그 결과는 배포 Release 성능이 아니다. 같은 guard(G4 v3 + 0.5 s 표본기, 1280/1536 MiB, 2.7 GiB, 동시 1)를 쓴다.
 
+**저장공간 측정과 App Nap(task 259, 2026-12-10).** 관리 저장공간은 항상 `app/scripts/storage-budget.sh`의 `otf_managed_kib`로 잰다. DerivedData와 Results만 재면 저장소 안 빌드 폴더(`app/.build`·`app/Engine/.build`·`app/selftest-work`·실험 `artifacts`)가 빠져 약 3.5 GiB 적게 나온다(task 258의 25.95 GiB가 그런 값이었다). 자동 앱 성능 세션에서는 측정 앱이 비초점 상태라 App Nap에 들어갈 수 있다. task 259의 60초 1차 측정 하나가 그렇게 느려졌다. 성능 측정에는 프로세스 한정 실행 인수 `-NSAppSleepDisabled YES`를 붙인다(영구 defaults는 바꾸지 않는다). 제품 Export 동안의 활동 assertion은 D-087로 정책만 승인됐고 아직 구현되지 않았다(task 260). 그 전까지 이 실행 인수는 측정 하네스 조건일 뿐 제품 동작이 아니다. `xcode-select`가 CommandLineTools를 가리키는 Mac에서는 명령마다 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`를 준다(전역 설정은 바꾸지 않는다).
+
 **G4 v3 앱 세션 검토(task 255, 2026-12-09).** DEBUG 전용 `-OTFResultFolder <폴더>`를 더했다. 이 인수는 정규화된 절대 경로, 관리 Results 아래, 심볼릭 링크 없음, 현재 사용자 소유의 기존 폴더만 받는다. 그렇지 않으면 거부하고 종료하며, LaunchServices 문서 폴더와 함께 오면 충돌로 거부한다. 직접 실행에서 인수 전달·거부는 확인했다. 그러나 앱이 App Sandbox로 서명되어 인수 경로를 읽고 쓸 수 없으므로 자체 검사는 실행되지 않는다(BLOCKED). 앱 세션 runner는 `open` 방식을 유지한다. 셸에서 os 로그를 볼 때는 zsh 내장 `log`와 겹치지 않게 `/usr/bin/log`를 쓴다.
 
 **G4 v3 앱 세션 검토(task 254, 2026-12-09).** 실행 파일을 g4watch3 아래 자식으로 직접 실행하면 앱 프로세스를 소유 프로세스로 잡을 수 있다. 그러나 결과 폴더가 문서로 전달되지 않아 자체 검사가 시작되지 않았다. 기존 `open` 실행 계약을 지킬 수 없어 앱 세션 runner는 바꾸지 않았다. 앱 자체 검사 세션은 언제나 `-OTFLayoutSuite <격리 이름>`을 넘긴다(task 253 두 세션의 누락은 사고로 기록).
